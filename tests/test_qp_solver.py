@@ -1,0 +1,70 @@
+"""Tests for Quadratic Program (QP) solver under CLF-CBF constraints.
+
+Author: Lakshitha Dananjaya (devsoniclk)
+Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
+"""
+
+import numpy as np
+import pytest
+
+from autonomous_swarm_cbf.qp_solver import QPSolver
+from autonomous_swarm_cbf.types import LinearConstraint, QPStatus
+
+
+def test_qp_solver_unconstrained_feasible():
+    solver = QPSolver()
+    u_nom = np.array([0.5, 0.5])
+    # Trivial loose constraint: u_x <= 10.0
+    constraints = [LinearConstraint(a=[1.0, 0.0], b=10.0, is_hard=True)]
+
+    u_opt, slack, status, t_ms = solver.solve(u_nom, constraints, u_max=1.5)
+    assert np.allclose(u_opt, u_nom, atol=1e-3)
+    assert slack == pytest.approx(0.0)
+    assert status == QPStatus.OPTIMAL
+    assert t_ms >= 0.0
+
+
+def test_qp_solver_constrained_projection():
+    solver = QPSolver()
+    # Nominal pushes strongly in +x direction: [2.0, 0.0]
+    u_nom = np.array([2.0, 0.0])
+    # Hard barrier constraint: u_x <= 0.5
+    constraints = [LinearConstraint(a=[1.0, 0.0], b=0.5, is_hard=True)]
+
+    u_opt, _slack, _status, _ = solver.solve(u_nom, constraints, u_max=1.5)
+    # Filter must clip u_x to <= 0.5
+    assert u_opt[0] <= 0.5 + 1e-4
+    assert np.linalg.norm(u_opt) <= 1.5 + 1e-4
+
+
+def test_qp_solver_slack_relaxation():
+    solver = QPSolver(slack_weight=50.0)
+    u_nom = np.array([1.0, 0.0])
+    # Conflicting constraints:
+    # Hard barrier requires u_x <= 0.0
+    # Soft CLF requires u_x >= 1.0 (i.e. -u_x <= -1.0)
+    constraints = [
+        LinearConstraint(a=[1.0, 0.0], b=0.0, is_hard=True),
+        LinearConstraint(a=[-1.0, 0.0], b=-1.0, is_hard=False),
+    ]
+
+    u_opt, slack, status, _ = solver.solve(u_nom, constraints, u_max=1.5)
+    # Hard barrier must be strictly respected: u_x <= 0
+    assert u_opt[0] <= 1e-4
+    # Soft CLF must be relaxed with positive slack delta
+    assert slack >= 0.5
+    assert status == QPStatus.FEASIBLE_RELAXED
+
+
+def test_qp_solver_pure_python_fallback():
+    solver = QPSolver()
+    u_nom = np.array([1.2, 0.8])
+    constraints = [
+        LinearConstraint(a=[1.0, 1.0], b=1.0, is_hard=True),
+    ]
+    u_pg, _slack_pg, status_pg = solver._solve_projected_gradient(
+        u_nom, constraints, u_max=1.5, dim=2
+    )
+    assert status_pg in [QPStatus.OPTIMAL, QPStatus.FEASIBLE_RELAXED]
+    assert np.dot([1.0, 1.0], u_pg) <= 1.0 + 1e-3
+    assert np.linalg.norm(u_pg) <= 1.5 + 1e-3

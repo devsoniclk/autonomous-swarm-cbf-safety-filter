@@ -1,0 +1,134 @@
+"""Type definitions, data models, and metrics for autonomous swarm CBF safety filtering.
+
+Author: Lakshitha Dananjaya (devsoniclk)
+Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+from typing import Any
+
+import numpy as np
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class DynamicsType(str, Enum):
+    """Dynamical system model type."""
+
+    SINGLE_INTEGRATOR = "single_integrator"
+    DOUBLE_INTEGRATOR = "double_integrator"
+
+
+class QPStatus(str, Enum):
+    """Quadratic program solution status."""
+
+    OPTIMAL = "optimal"
+    FEASIBLE_RELAXED = "feasible_relaxed"
+    INFEASIBLE = "infeasible"
+    SATURATED = "saturated"
+    ERROR = "error"
+
+
+class LinearConstraint(BaseModel):
+    """Linear half-space inequality constraint: a^T u <= b."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    a: list[float] = Field(..., description="Normal gradient vector")
+    b: float = Field(..., description="Upper bound scalar threshold")
+    category: str = Field(default="barrier", description="Constraint category")
+    source_id: str = Field(default="", description="Source agent or obstacle ID")
+    is_hard: bool = Field(
+        default=True, description="Whether constraint is hard or soft (slackable)"
+    )
+
+    def evaluate(self, u: np.ndarray) -> float:
+        """Evaluate constraint residual: a^T u - b (<= 0 is satisfied)."""
+        return float(np.dot(self.a, u) - self.b)
+
+
+class AgentState(BaseModel):
+    """Physical state of an autonomous agent."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    id: str = Field(..., description="Unique agent identifier")
+    position: list[float] = Field(..., description="Cartesian position [x, y] or [x, y, z]")
+    velocity: list[float] = Field(
+        default_factory=lambda: [0.0, 0.0],
+        description="Velocity vector [vx, vy] or [vx, vy, vz]",
+    )
+    radius: float = Field(default=0.15, description="Physical collision radius (m)")
+    max_speed: float = Field(default=1.5, description="Maximum velocity magnitude (m/s)")
+    max_accel: float = Field(default=3.0, description="Maximum acceleration magnitude (m/s^2)")
+    target: list[float] | None = Field(default=None, description="Goal target position")
+
+    def pos_array(self) -> np.ndarray:
+        return np.asarray(self.position, dtype=np.float64)
+
+    def vel_array(self) -> np.ndarray:
+        return np.asarray(self.velocity, dtype=np.float64)
+
+    def target_array(self) -> np.ndarray | None:
+        if self.target is None:
+            return None
+        return np.asarray(self.target, dtype=np.float64)
+
+
+class Obstacle(BaseModel):
+    """Static or dynamic environmental obstacle."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    id: str = Field(..., description="Unique obstacle identifier")
+    position: list[float] = Field(..., description="Cartesian center position [x, y]")
+    radius: float = Field(default=0.25, description="Obstacle radius (m)")
+    velocity: list[float] = Field(
+        default_factory=lambda: [0.0, 0.0],
+        description="Velocity vector [vx, vy] for dynamic obstacles",
+    )
+    is_dynamic: bool = Field(default=False, description="Whether obstacle is moving")
+
+    def pos_array(self) -> np.ndarray:
+        return np.asarray(self.position, dtype=np.float64)
+
+    def vel_array(self) -> np.ndarray:
+        return np.asarray(self.velocity, dtype=np.float64)
+
+
+class FilterResult(BaseModel):
+    """Result of real-time CLF-CBF-QP safety filter evaluation."""
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    agent_id: str
+    u_nominal: list[float]
+    u_safe: list[float]
+    slack: float = Field(default=0.0, description="CLF relaxation slack variable delta")
+    status: QPStatus
+    min_barrier_value: float = Field(default=0.0, description="Minimum barrier function value h(x)")
+    num_constraints: int = Field(default=0, description="Total active halfspace constraints")
+    solve_time_ms: float = Field(default=0.0, description="QP solve latency in milliseconds")
+    forward_invariant: bool = Field(default=True, description="Whether h(x) >= 0 is maintained")
+
+    def u_safe_array(self) -> np.ndarray:
+        return np.asarray(self.u_safe, dtype=np.float64)
+
+
+class SwarmMetrics(BaseModel):
+    """Swarm benchmark metrics and provable safety indicators."""
+
+    min_inter_agent_distance: float = Field(..., description="Minimum pairwise distance (m)")
+    safe_distance_threshold: float = Field(..., description="Prescribed safe distance Ds (m)")
+    physical_collisions: int = Field(default=0, description="Count of pairwise collisions")
+    invariance_violations: int = Field(default=0, description="Count of h(x) < 0 occurrences")
+    forward_invariance_rate: float = Field(
+        default=1.0, description="Percentage of steps with h(x) >= 0 (0.0 to 1.0)"
+    )
+    mean_solve_time_ms: float = Field(default=0.0, description="Mean QP filter latency (ms)")
+    max_solve_time_ms: float = Field(default=0.0, description="Peak QP filter latency (ms)")
+    goal_reached_count: int = Field(default=0, description="Number of agents reaching target")
+    total_steps: int = Field(default=0, description="Total simulation time steps")
+    controller_type: str = Field(default="clf_cbf_qp", description="Active controller identifier")
+    details: dict[str, Any] = Field(default_factory=dict, description="Supplementary logs")

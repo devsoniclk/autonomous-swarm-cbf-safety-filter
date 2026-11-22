@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""JSON-RPC 2.0 stdio FastMCP Server for Swarm Control Barrier Functions.
+
+Author: Lakshitha Dananjaya (devsoniclk)
+Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from typing import Any
+
+import numpy as np
+
+from autonomous_swarm_cbf.audit import SovereigntyAndSecretAuditor
+from autonomous_swarm_cbf.safety_filter import SwarmSafetyFilter
+from autonomous_swarm_cbf.simulator import SwarmSimulator
+from autonomous_swarm_cbf.types import (
+    AgentState,
+    DynamicsType,
+    Obstacle,
+)
+
+
+class SwarmCBFMCPServer:
+    """FastMCP Server providing formal swarm safety filter tools to autonomous agents."""
+
+    def __init__(self):
+        self.single_filter = SwarmSafetyFilter(dynamics=DynamicsType.SINGLE_INTEGRATOR)
+        self.double_filter = SwarmSafetyFilter(dynamics=DynamicsType.DOUBLE_INTEGRATOR)
+        self.auditor = SovereigntyAndSecretAuditor()
+
+    def filter_control_command(
+        self,
+        agent_id: str,
+        position: list[float],
+        velocity: list[float] | None = None,
+        u_nominal: list[float] | None = None,
+        target: list[float] | None = None,
+        neighbors: list[dict[str, Any]] | None = None,
+        obstacles: list[dict[str, Any]] | None = None,
+        dynamics: str = "single_integrator",
+        max_speed: float = 1.5,
+        max_accel: float = 3.0,
+        radius: float = 0.15,
+    ) -> dict[str, Any]:
+        """Filter a control command through decentralized reciprocal Control Barrier Functions."""
+        vel = velocity or [0.0, 0.0]
+        ego = AgentState(
+            id=agent_id,
+            position=position,
+            velocity=vel,
+            radius=radius,
+            max_speed=max_speed,
+            max_accel=max_accel,
+            target=target,
+        )
+
+        nbr_objs = []
+        for n in neighbors or []:
+            nbr_objs.append(
+                AgentState(
+                    id=n.get("id", "nbr"),
+                    position=n.get("position", [0.0, 0.0]),
+                    velocity=n.get("velocity", [0.0, 0.0]),
+                    radius=n.get("radius", radius),
+                    max_speed=n.get("max_speed", max_speed),
+                    max_accel=n.get("max_accel", max_accel),
+                )
+            )
+
+        obs_objs = []
+        for o in obstacles or []:
+            obs_objs.append(
+                Obstacle(
+                    id=o.get("id", "obs"),
+                    position=o.get("position", [0.0, 0.0]),
+                    radius=o.get("radius", 0.25),
+                    velocity=o.get("velocity", [0.0, 0.0]),
+                    is_dynamic=o.get("is_dynamic", False),
+                )
+            )
+
+        engine = self.double_filter if dynamics == "double_integrator" else self.single_filter
+        u_nom_arr = np.asarray(u_nominal, dtype=np.float64) if u_nominal is not None else None
+
+        res = engine.filter_agent(ego, nbr_objs, obs_objs, u_nominal=u_nom_arr)
+        return res.model_dump()
+
+    def evaluate_barrier_functions(
+        self,
+        agent: dict[str, Any],
+        neighbors: list[dict[str, Any]],
+        obstacles: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Compute scalar barrier values h(x) and clearances across neighbors and obstacles."""
+        ego = AgentState(**agent)
+        nbr_objs = [AgentState(**n) for n in neighbors]
+        obs_objs = [Obstacle(**o) for o in (obstacles or [])]
+
+        rcbf = self.single_filter.rcbf
+        obs_cbf = self.single_filter.obstacle_cbf
+
+        inter_barriers = []
+        min_barrier = float("inf")
+
+        for nbr in nbr_objs:
+            h_val = rcbf.evaluate_barrier(ego, nbr)
+            dist = float(np.linalg.norm(ego.pos_array() - nbr.pos_array()))
+            ds = rcbf.safe_distance(ego, nbr)
+            inter_barriers.append(
+                {
+                    "neighbor_id": nbr.id,
+                    "barrier_value": round(h_val, 6),
+                    "distance": round(dist, 4),
+                    "safe_distance": round(ds, 4),
+                    "is_safe": h_val >= 0.0,
+                }
+            )
+            min_barrier = min(min_barrier, h_val)
+
+        obs_barriers = []
+        for obs in obs_objs:
+            h_obs = obs_cbf.evaluate_barrier(ego, obs)
+            dist_obs = float(np.linalg.norm(ego.pos_array() - obs.pos_array()))
+            r_safe = obs_cbf.safe_radius(ego, obs)
+            obs_barriers.append(
+                {
+                    "obstacle_id": obs.id,
+                    "barrier_value": round(h_obs, 6),
+                    "distance": round(dist_obs, 4),
+                    "safe_distance": round(r_safe, 4),
+                    "is_safe": h_obs >= 0.0,
+                }
+            )
+            min_barrier = min(min_barrier, h_obs)
+
+        return {
+            "agent_id": ego.id,
+            "min_barrier_value": round(min_barrier, 6) if min_barrier != float("inf") else 100.0,
+            "forward_invariant": min_barrier >= 0.0,
+            "inter_agent_barriers": inter_barriers,
+            "obstacle_barriers": obs_barriers,
+        }
+
+    def simulate_antipodal_swap(
+        self,
+        n_agents: int = 16,
+        radius: float = 4.0,
+        n_obstacles: int = 4,
+        t_max: float = 10.0,
+        dynamics: str = "single_integrator",
+        compare_all: bool = True,
+    ) -> dict[str, Any]:
+        """Run benchmark simulation of antipodal circular swap with formal verification."""
+        dyn_type = (
+            DynamicsType.DOUBLE_INTEGRATOR
+            if dynamics == "double_integrator"
+            else DynamicsType.SINGLE_INTEGRATOR
+        )
+        sim = SwarmSimulator.create_antipodal_circle_scenario(
+            n_agents=n_agents,
+            radius=radius,
+            n_obstacles=n_obstacles,
+            dynamics=dyn_type,
+        )
+
+        if compare_all:
+            bench_results = sim.run_comparative_benchmark(t_max=t_max)
+            return {k: v.model_dump() for k, v in bench_results.items()}
+        else:
+            metrics = sim.run_simulation(controller="clf_cbf_qp", t_max=t_max)
+            return {"clf_cbf_qp": metrics.model_dump()}
+
+    def verify_forward_invariance(
+        self,
+        agent_i: dict[str, Any],
+        agent_j: dict[str, Any],
+        u_i: list[float],
+        u_j: list[float],
+        dynamics: str = "single_integrator",
+    ) -> dict[str, Any]:
+        """Formally test Nagumo forward invariance condition dot(h) + alpha * h >= 0."""
+        ego = AgentState(**agent_i)
+        other = AgentState(**agent_j)
+        engine = self.double_filter if dynamics == "double_integrator" else self.single_filter
+
+        satisfied, residual = engine.verify_nagumo_condition(
+            ego, other, np.asarray(u_i), np.asarray(u_j)
+        )
+        return {
+            "nagumo_satisfied": satisfied,
+            "nagumo_residual": round(float(residual), 6),
+            "h_ij": round(float(engine.rcbf.evaluate_barrier(ego, other)), 6),
+            "dynamics": dynamics,
+        }
+
+    def audit_codebase(self, target_path: str) -> dict[str, Any]:
+        """Audit source tree for secrets, copyleft licenses, and sovereign author attribution."""
+        return self.auditor.audit_file_or_directory(target_path)
+
+    def handle_request(self, req: dict[str, Any]) -> dict[str, Any]:
+        req_id = req.get("id")
+        method = req.get("method")
+        params = req.get("params", {})
+
+        if method == "filter_control_command":
+            res = self.filter_control_command(**params)
+        elif method == "evaluate_barrier_functions":
+            res = self.evaluate_barrier_functions(**params)
+        elif method == "simulate_antipodal_swap":
+            res = self.simulate_antipodal_swap(**params)
+        elif method == "verify_forward_invariance":
+            res = self.verify_forward_invariance(**params)
+        elif method == "audit_codebase":
+            res = self.audit_codebase(target_path=params.get("target_path", "."))
+        elif method == "tools/list":
+            res = {
+                "tools": [
+                    {
+                        "name": "filter_control_command",
+                        "description": "Filter single or multi-agent control through decentralized CLF-CBF-QP",
+                    },
+                    {
+                        "name": "evaluate_barrier_functions",
+                        "description": "Compute pairwise rCBF and obstacle barrier metrics and clearances",
+                    },
+                    {
+                        "name": "simulate_antipodal_swap",
+                        "description": "Run 16-agent antipodal circular swap benchmark with formal metrics",
+                    },
+                    {
+                        "name": "verify_forward_invariance",
+                        "description": "Verify Nagumo theorem forward invariance condition dot(h) + alpha * h >= 0",
+                    },
+                    {
+                        "name": "audit_codebase",
+                        "description": "Audit source tree for Section 10 security, secrets, and sovereign provenance",
+                    },
+                ]
+            }
+        else:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {"code": -32601, "message": f"Method {method} not found"},
+            }
+
+        return {"jsonrpc": "2.0", "id": req_id, "result": res}
+
+
+def run_stdio_server():
+    """Stdio JSON-RPC loop handling tool execution."""
+    server = SwarmCBFMCPServer()
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+            resp = server.handle_request(req)
+            sys.stdout.write(json.dumps(resp) + "\n")
+            sys.stdout.flush()
+        except Exception as e:  # noqa: BLE001
+            err_resp = {"jsonrpc": "2.0", "error": {"code": -32603, "message": str(e)}}
+            sys.stdout.write(json.dumps(err_resp) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    run_stdio_server()

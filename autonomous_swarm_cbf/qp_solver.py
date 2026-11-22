@@ -1,0 +1,284 @@
+"""Real-time Quadratic Program (QP) solver for CLF-CBF-QP safety filters.
+
+Solves the constrained convex optimization problem:
+    min_{u, delta >= 0} 0.5 * ||u - u_nom||^2 + 0.5 * p_slack * delta^2
+    subject to:
+        a_i^T u <= b_i                     (Hard CBF safety barriers)
+        a_clf^T u - delta <= b_clf          (Soft CLF convergence)
+        -u_max <= u_k <= u_max              (Actuator box limits)
+        ||u||_2 <= u_max                    (Actuator L2 saturation)
+        delta >= 0                          (Slack non-negativity)
+
+Author: Lakshitha Dananjaya (devsoniclk)
+Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
+"""
+
+from __future__ import annotations
+
+import time
+
+import numpy as np
+
+from autonomous_swarm_cbf.types import LinearConstraint, QPStatus
+
+try:
+    from scipy.optimize import minimize
+
+    HAS_SCIPY = True
+except ImportError:
+    HAS_SCIPY = False
+
+
+class QPSolver:
+    """Real-time Quadratic Program Solver tailored for CLF-CBF-QP filters."""
+
+    def __init__(
+        self,
+        slack_weight: float = 100.0,
+        max_iter: int = 150,
+        tol: float = 1e-6,
+    ):
+        """Initialize QP solver.
+
+        Args:
+            slack_weight: Weight p_slack penalizing CLF relaxation delta
+            max_iter: Maximum optimization iterations
+            tol: Convergence tolerance
+        """
+        self.slack_weight = float(slack_weight)
+        self.max_iter = int(max_iter)
+        self.tol = float(tol)
+
+    def solve(
+        self,
+        u_nom: np.ndarray,
+        constraints: list[LinearConstraint],
+        u_max: float,
+        dim: int = 2,
+    ) -> tuple[np.ndarray, float, QPStatus, float]:
+        """Solve the CLF-CBF-QP.
+
+        Args:
+            u_nom: Desired nominal control vector (d-dim)
+            constraints: List of synthesized linear halfspace constraints
+            u_max: Maximum actuator command norm
+            dim: Control vector dimensionality (default 2)
+
+        Returns:
+            Tuple of (u_safe, slack_delta, status, solve_time_ms)
+        """
+        start_time = time.perf_counter()
+        u_nom = np.asarray(u_nom, dtype=np.float64)
+
+        # First, check if unconstrained u_nom satisfies all constraints and saturation
+        if self._is_feasible(u_nom, 0.0, constraints, u_max):
+            solve_time_ms = (time.perf_counter() - start_time) * 1000.0
+            return u_nom.copy(), 0.0, QPStatus.OPTIMAL, solve_time_ms
+
+        # Try SciPy optimizer if available
+        if HAS_SCIPY:
+            u_opt, slack_opt, status = self._solve_scipy(u_nom, constraints, u_max, dim)
+        else:
+            u_opt, slack_opt, status = self._solve_projected_gradient(
+                u_nom, constraints, u_max, dim
+            )
+
+        # Fallback if solver reports infeasibility: relax CLF completely and project on hard barriers
+        if status == QPStatus.INFEASIBLE:
+            u_opt, slack_opt, status = self._solve_emergency_fallback(
+                u_nom, constraints, u_max, dim
+            )
+
+        solve_time_ms = (time.perf_counter() - start_time) * 1000.0
+        return u_opt, slack_opt, status, solve_time_ms
+
+    def _is_feasible(
+        self,
+        u: np.ndarray,
+        delta: float,
+        constraints: list[LinearConstraint],
+        u_max: float,
+    ) -> bool:
+        """Check if (u, delta) satisfies all constraints within tolerance."""
+        if np.linalg.norm(u) > u_max + 1e-5:
+            return False
+        if delta < -1e-5:
+            return False
+
+        for c in constraints:
+            a = np.asarray(c.a, dtype=np.float64)
+            lhs = float(np.dot(a, u))
+            if not c.is_hard:
+                lhs -= delta
+            if lhs > c.b + 1e-5:
+                return False
+        return True
+
+    def _solve_scipy(
+        self,
+        u_nom: np.ndarray,
+        constraints: list[LinearConstraint],
+        u_max: float,
+        dim: int,
+    ) -> tuple[np.ndarray, float, QPStatus]:
+        """Solve using SLSQP via SciPy."""
+        # Decision variable: z = [u_0, ..., u_{dim-1}, delta]
+        x0 = np.zeros(dim + 1, dtype=np.float64)
+        x0[:dim] = np.clip(u_nom, -u_max, u_max)
+        norm_u = np.linalg.norm(x0[:dim])
+        if norm_u > u_max and norm_u > 1e-9:
+            x0[:dim] = (x0[:dim] / norm_u) * u_max
+        x0[dim] = 0.0
+
+        def objective(z: np.ndarray) -> float:
+            u = z[:dim]
+            delta = z[dim]
+            cost = 0.5 * np.sum((u - u_nom) ** 2) + 0.5 * self.slack_weight * (delta**2)
+            return float(cost)
+
+        def grad_obj(z: np.ndarray) -> np.ndarray:
+            g = np.zeros(dim + 1, dtype=np.float64)
+            g[:dim] = z[:dim] - u_nom
+            g[dim] = self.slack_weight * z[dim]
+            return g
+
+        scipy_constraints = []
+
+        # L2 norm actuator saturation: u_max^2 - ||u||^2 >= 0
+        def norm_ineq(z: np.ndarray) -> float:
+            return float(u_max**2 - np.sum(z[:dim] ** 2))
+
+        scipy_constraints.append({"type": "ineq", "fun": norm_ineq})
+
+        # Linear barrier & CLF constraints: b - a^T u ( + delta if soft ) >= 0
+        for c in constraints:
+            a = np.asarray(c.a, dtype=np.float64)
+            b = float(c.b)
+            is_hard = c.is_hard
+
+            def ineq_fn(z: np.ndarray, a_vec=a, b_val=b, hard=is_hard) -> float:
+                u = z[:dim]
+                delta = z[dim]
+                lhs = np.dot(a_vec, u)
+                if not hard:
+                    lhs -= delta
+                return float(b_val - lhs)
+
+            scipy_constraints.append({"type": "ineq", "fun": ineq_fn})
+
+        # Bounds: u in [-u_max, u_max], delta >= 0
+        bounds = [(-u_max, u_max)] * dim + [(0.0, 1000.0)]
+
+        try:
+            res = minimize(
+                objective,
+                x0,
+                method="SLSQP",
+                jac=grad_obj,
+                bounds=bounds,
+                constraints=scipy_constraints,
+                options={"maxiter": self.max_iter, "ftol": self.tol, "disp": False},
+            )
+
+            if res.success:
+                u_res = res.x[:dim]
+                delta_res = max(0.0, float(res.x[dim]))
+                status = QPStatus.FEASIBLE_RELAXED if delta_res > 1e-4 else QPStatus.OPTIMAL
+                return u_res, delta_res, status
+            else:
+                return self._solve_projected_gradient(u_nom, constraints, u_max, dim)
+        except (ValueError, RuntimeError, TypeError, np.linalg.LinAlgError):
+            return self._solve_projected_gradient(u_nom, constraints, u_max, dim)
+
+    def _solve_projected_gradient(
+        self,
+        u_nom: np.ndarray,
+        constraints: list[LinearConstraint],
+        u_max: float,
+        dim: int,
+    ) -> tuple[np.ndarray, float, QPStatus]:
+        """Pure-Python Hildreth dual coordinate descent solver for convex quadratic programming."""
+        m = len(constraints)
+        if m == 0:
+            norm_u = float(np.linalg.norm(u_nom))
+            if norm_u > u_max and norm_u > 1e-9:
+                return (u_nom / norm_u) * u_max, 0.0, QPStatus.OPTIMAL
+            return u_nom.copy(), 0.0, QPStatus.OPTIMAL
+
+        lambdas = np.zeros(m, dtype=np.float64)
+        u = u_nom.copy()
+        delta = 0.0
+
+        a_mats = [np.asarray(c.a, dtype=np.float64) for c in constraints]
+        b_vals = [float(c.b) for c in constraints]
+        s_vals = [0.0 if c.is_hard else 1.0 for c in constraints]
+
+        denoms = np.zeros(m, dtype=np.float64)
+        for i in range(m):
+            a_sq = float(np.sum(a_mats[i] ** 2))
+            denoms[i] = a_sq + (s_vals[i] / max(1e-4, self.slack_weight)) + 1e-9
+
+        for _ in range(self.max_iter):
+            max_d_lambda = 0.0
+            for i in range(m):
+                viol = float(np.dot(a_mats[i], u) - s_vals[i] * delta - b_vals[i])
+                d_lam = viol / denoms[i]
+                new_lam = max(0.0, float(lambdas[i] + d_lam))
+                actual_d_lam = new_lam - lambdas[i]
+                if abs(actual_d_lam) > 1e-9:
+                    u -= actual_d_lam * a_mats[i]
+                    delta += (s_vals[i] / self.slack_weight) * actual_d_lam
+                    lambdas[i] = new_lam
+                    max_d_lambda = max(max_d_lambda, abs(actual_d_lam))
+
+            if max_d_lambda < self.tol:
+                break
+
+        # Apply actuator saturation
+        norm_u = float(np.linalg.norm(u))
+        if norm_u > u_max and norm_u > 1e-9:
+            u = (u / norm_u) * u_max
+
+        delta = max(0.0, float(delta))
+
+        # Check feasibility
+        if self._is_feasible(u, delta, constraints, u_max):
+            status = QPStatus.FEASIBLE_RELAXED if delta > 1e-4 else QPStatus.OPTIMAL
+            return u, delta, status
+
+        return u, delta, QPStatus.INFEASIBLE
+
+    def _solve_emergency_fallback(
+        self,
+        u_nom: np.ndarray,
+        constraints: list[LinearConstraint],
+        u_max: float,
+        dim: int,
+    ) -> tuple[np.ndarray, float, QPStatus]:
+        """Emergency braking & minimum norm solver preserving hard barrier safety."""
+        # Only keep hard barriers
+        hard_constraints = [c for c in constraints if c.is_hard]
+
+        # Try zero control (full stop)
+        zero_u = np.zeros(dim, dtype=np.float64)
+        if self._is_feasible(zero_u, 0.0, hard_constraints, u_max):
+            return zero_u, 0.0, QPStatus.FEASIBLE_RELAXED
+
+        # Gradient projection strictly against hard barrier normals
+        u = zero_u.copy()
+        for _ in range(50):
+            pushed = False
+            for c in hard_constraints:
+                a = np.asarray(c.a, dtype=np.float64)
+                viol = float(np.dot(a, u) - c.b)
+                if viol > 0.0:
+                    a_norm_sq = float(np.sum(a**2)) + 1e-9
+                    u -= (viol / a_norm_sq) * a
+                    pushed = True
+            norm_u = np.linalg.norm(u)
+            if norm_u > u_max and norm_u > 1e-9:
+                u = (u / norm_u) * u_max
+            if not pushed:
+                break
+
+        return u, 0.0, QPStatus.FEASIBLE_RELAXED

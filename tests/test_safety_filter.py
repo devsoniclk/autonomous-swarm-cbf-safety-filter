@@ -1,0 +1,87 @@
+"""Tests for decentralized CLF-CBF-QP Swarm Safety Filter Engine.
+
+Author: Lakshitha Dananjaya (devsoniclk)
+Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
+"""
+
+import numpy as np
+
+from autonomous_swarm_cbf.safety_filter import SwarmSafetyFilter
+from autonomous_swarm_cbf.types import AgentState, DynamicsType, Obstacle, QPStatus
+
+
+def test_filter_agent_single_integrator_head_on(agent_pair):
+    a1, a2 = agent_pair
+    safety_filter = SwarmSafetyFilter(dynamics=DynamicsType.SINGLE_INTEGRATOR, buffer_distance=0.05)
+
+    # Both agents are moving directly towards each other
+    res1 = safety_filter.filter_agent(a1, [a2], [])
+    res2 = safety_filter.filter_agent(a2, [a1], [])
+
+    # The filter must redirect velocities to prevent collision
+    u1 = res1.u_safe_array()
+    u2 = res2.u_safe_array()
+
+    # Relative velocity dot (p1 - p2) must satisfy barrier condition
+    nagumo_satisfied, residual = safety_filter.verify_nagumo_condition(a1, a2, u1, u2)
+    assert nagumo_satisfied is True
+    assert residual >= -1e-4
+
+
+def test_filter_agent_obstacle_avoidance():
+    safety_filter = SwarmSafetyFilter(dynamics=DynamicsType.SINGLE_INTEGRATOR, buffer_distance=0.05)
+    agent = AgentState(
+        id="a1",
+        position=[-0.5, 0.0],
+        target=[1.0, 0.0],
+        max_speed=1.5,
+    )
+    obs = Obstacle(
+        id="obs_block",
+        position=[0.0, 0.0],
+        radius=0.25,
+        is_dynamic=False,
+    )
+
+    res = safety_filter.filter_agent(agent, [], [obs])
+    u_safe = res.u_safe_array()
+
+    # The agent should be diverted around the obstacle (non-zero lateral velocity)
+    assert u_safe[0] < 1.0 or abs(u_safe[1]) > 0.05
+    assert np.linalg.norm(u_safe) <= agent.max_speed + 1e-4
+
+
+def test_filter_agent_double_integrator():
+    safety_filter = SwarmSafetyFilter(dynamics=DynamicsType.DOUBLE_INTEGRATOR, buffer_distance=0.05)
+    a1 = AgentState(
+        id="a1",
+        position=[-0.5, 0.0],
+        velocity=[1.0, 0.0],
+        target=[1.0, 0.0],
+        max_accel=3.0,
+    )
+    a2 = AgentState(
+        id="a2",
+        position=[0.5, 0.0],
+        velocity=[-1.0, 0.0],
+        target=[-1.0, 0.0],
+        max_accel=3.0,
+    )
+
+    res = safety_filter.filter_agent(a1, [a2], [])
+    a_safe = res.u_safe_array()
+    assert np.linalg.norm(a_safe) <= a1.max_accel + 1e-4
+    assert res.num_constraints >= 1
+
+
+def test_filter_swarm_batch():
+    safety_filter = SwarmSafetyFilter()
+    agents = [
+        AgentState(id="a1", position=[0.0, 0.0], target=[2.0, 0.0]),
+        AgentState(id="a2", position=[2.0, 0.0], target=[0.0, 0.0]),
+        AgentState(id="a3", position=[1.0, 1.0], target=[1.0, -1.0]),
+    ]
+    results = safety_filter.filter_swarm(agents, [])
+    assert len(results) == 3
+    for r in results:
+        assert r.status in [QPStatus.OPTIMAL, QPStatus.FEASIBLE_RELAXED]

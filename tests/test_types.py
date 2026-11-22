@@ -1,0 +1,93 @@
+"""Tests for autonomous swarm data types and metrics.
+
+Author: Lakshitha Dananjaya (devsoniclk)
+Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
+"""
+
+import numpy as np
+import pytest
+
+from autonomous_swarm_cbf.types import (
+    AgentState,
+    FilterResult,
+    LinearConstraint,
+    Obstacle,
+    QPStatus,
+    SwarmMetrics,
+)
+
+
+def test_agent_state_initialization():
+    agent = AgentState(
+        id="robot_0",
+        position=[1.5, -2.5],
+        velocity=[0.1, -0.2],
+        radius=0.2,
+        max_speed=2.0,
+        max_accel=4.0,
+        target=[0.0, 0.0],
+    )
+    assert agent.id == "robot_0"
+    assert np.allclose(agent.pos_array(), [1.5, -2.5])
+    assert np.allclose(agent.vel_array(), [0.1, -0.2])
+    assert np.allclose(agent.target_array(), [0.0, 0.0])
+
+
+def test_agent_state_no_target():
+    agent = AgentState(id="r1", position=[0.0, 1.0])
+    assert agent.target_array() is None
+
+
+def test_obstacle_initialization():
+    obs = Obstacle(
+        id="obs_1",
+        position=[0.5, 0.5],
+        radius=0.4,
+        velocity=[0.1, 0.0],
+        is_dynamic=True,
+    )
+    assert obs.is_dynamic is True
+    assert np.allclose(obs.pos_array(), [0.5, 0.5])
+    assert np.allclose(obs.vel_array(), [0.1, 0.0])
+
+
+def test_linear_constraint_evaluation():
+    c = LinearConstraint(a=[1.0, 2.0], b=5.0, category="barrier")
+    u_pass = np.array([1.0, 1.0])
+    u_fail = np.array([2.0, 2.0])
+
+    # a^T u - b: 1*1 + 2*1 - 5 = -2 <= 0 (satisfied)
+    assert c.evaluate(u_pass) == pytest.approx(-2.0)
+    # 1*2 + 2*2 - 5 = 1 > 0 (violated)
+    assert c.evaluate(u_fail) == pytest.approx(1.0)
+
+
+def test_filter_result_and_metrics():
+    res = FilterResult(
+        agent_id="a1",
+        u_nominal=[1.0, 0.0],
+        u_safe=[0.8, 0.2],
+        slack=0.01,
+        status=QPStatus.OPTIMAL,
+        min_barrier_value=0.12,
+        num_constraints=4,
+        solve_time_ms=0.45,
+        forward_invariant=True,
+    )
+    assert np.allclose(res.u_safe_array(), [0.8, 0.2])
+    assert res.forward_invariant is True
+
+    metrics = SwarmMetrics(
+        min_inter_agent_distance=0.55,
+        safe_distance_threshold=0.35,
+        physical_collisions=0,
+        invariance_violations=0,
+        forward_invariance_rate=1.0,
+        mean_solve_time_ms=0.12,
+        max_solve_time_ms=0.85,
+        goal_reached_count=16,
+        total_steps=200,
+        controller_type="clf_cbf_qp",
+    )
+    assert metrics.physical_collisions == 0
+    assert metrics.forward_invariance_rate == 1.0

@@ -1,0 +1,65 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "autonomous-swarm-cbf-safety-filter"
+version = "0.1.0"
+description = "Provable Safety Certificates, Decentralized Reciprocal Control Barrier Functions (rCBF) & Real-Time CLF-CBF-QP Filters for Autonomous Robotic Swarms"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [
+    { name = "Lakshitha Dananjaya", email = "dananjayarox01@gmail.com" }
+]
+keywords = [
+    "control-barrier-functions",
+    "cbf",
+    "robotics",
+    "swarm-robotics",
+    "safety-filter",
+    "qp-solver",
+    "formal-verification",
+    "forward-invariance",
+    "autonomous-systems",
+    "mcp"
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+dependencies = [
+    "numpy>=1.24.0",
+    "mcp>=1.0.0",
+    "pydantic>=2.0.0",
+    "rich>=13.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "scipy>=1.10.0",
+    "pytest>=8.0.0",
+    "pytest-cov>=5.0.0",
+    "ruff>=0.3.0",
+]
+
+[project.scripts]
+swarm-cbf = "autonomous_swarm_cbf.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["autonomous_swarm_cbf"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --cov=autonomous_swarm_cbf"
