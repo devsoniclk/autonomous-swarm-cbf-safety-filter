@@ -154,6 +154,33 @@ AUTONOMOUS-FLEET-SAFETY-PERP | LONG | 125.34 | 120.95 | 134.12 | 3.0x | 2.0:1 | 
 
 ---
 
-## 5. License
+## 5. Known Limitations
+
+### The NumPy fallback can violate a hard barrier when saturation binds
+
+`scipy` is a runtime dependency, and the SLSQP path is the one the safety
+guarantees above are measured on: it treats the actuator limit
+$\lVert u \rVert \le u_{max}$ as a constraint inside the optimization.
+
+Without `scipy`, `QPSolver` falls back to `_solve_projected_gradient`, which
+ignores the norm limit while it solves and then projects the answer onto the
+norm ball afterwards. Scaling a control vector down to satisfy the actuator
+limit can push it back across a halfspace it had already satisfied, so a hard
+barrier constraint can be violated after a solve that reported the problem
+solved. When that happens the solver detects the infeasibility and returns the
+emergency fallback (a stop) rather than a violating command, which is safe but
+is not the control the filter was asked for.
+
+Measured on the 6-agent antipodal circle scenario, 1 s of simulated time with
+`scipy` removed from the environment: 80 of 120 fallback solves ended
+infeasible and degraded to the emergency stop.
+
+Keep `scipy` installed. The correct fix is an active-set or interior-point solve
+that carries the norm constraint through the optimization; that is not
+implemented here.
+
+---
+
+## 6. License
 
 MIT License. Copyright (c) 2026 Lakshitha Dananjaya.
