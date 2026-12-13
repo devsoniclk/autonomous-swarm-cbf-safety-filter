@@ -7,6 +7,7 @@ Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
 import numpy as np
 import pytest
 
+import autonomous_swarm_cbf.qp_solver as qp_solver_module
 from autonomous_swarm_cbf.qp_solver import QPSolver
 from autonomous_swarm_cbf.types import LinearConstraint, QPStatus
 
@@ -68,3 +69,43 @@ def test_qp_solver_pure_python_fallback():
     assert status_pg in [QPStatus.OPTIMAL, QPStatus.FEASIBLE_RELAXED]
     assert np.dot([1.0, 1.0], u_pg) <= 1.0 + 1e-3
     assert np.linalg.norm(u_pg) <= 1.5 + 1e-3
+
+
+def test_qp_solver_projected_gradient_slack_relaxation():
+    """The numpy-only solver must relax the soft CLF, not drop it.
+
+    With scipy absent, solve() takes the projected-gradient path. That path used to
+    stop sweeping before the dual had converged, report INFEASIBLE, and fall back to
+    a solution with zero slack, so a filter installed without scipy silently stopped
+    tracking the reference instead of trading it against the barrier.
+    """
+    solver = QPSolver(slack_weight=50.0)
+    u_nom = np.array([1.0, 0.0])
+    constraints = [
+        LinearConstraint(a=[1.0, 0.0], b=0.0, is_hard=True),
+        LinearConstraint(a=[-1.0, 0.0], b=-1.0, is_hard=False),
+    ]
+
+    u_pg, slack_pg, status_pg = solver._solve_projected_gradient(
+        u_nom, constraints, u_max=1.5, dim=2
+    )
+
+    assert u_pg[0] <= 1e-3
+    assert slack_pg == pytest.approx(1.0, abs=1e-2)
+    assert status_pg == QPStatus.FEASIBLE_RELAXED
+
+
+def test_solve_without_scipy_keeps_slack(monkeypatch):
+    """solve() without scipy must return the same relaxed solution as with it."""
+    monkeypatch.setattr(qp_solver_module, "HAS_SCIPY", False)
+    solver = QPSolver(slack_weight=50.0)
+    constraints = [
+        LinearConstraint(a=[1.0, 0.0], b=0.0, is_hard=True),
+        LinearConstraint(a=[-1.0, 0.0], b=-1.0, is_hard=False),
+    ]
+
+    u_opt, slack, status, _ = solver.solve(np.array([1.0, 0.0]), constraints, u_max=1.5)
+
+    assert u_opt[0] <= 1e-3
+    assert slack >= 0.5
+    assert status == QPStatus.FEASIBLE_RELAXED

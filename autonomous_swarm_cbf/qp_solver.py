@@ -46,6 +46,7 @@ class QPSolver:
             tol: Convergence tolerance
         """
         self.slack_weight = float(slack_weight)
+        self.relaxation = 1.8
         self.max_iter = int(max_iter)
         self.tol = float(tol)
 
@@ -218,11 +219,23 @@ class QPSolver:
             a_sq = float(np.sum(a_mats[i] ** 2))
             denoms[i] = a_sq + (s_vals[i] / max(1e-4, self.slack_weight)) + 1e-9
 
-        for _ in range(self.max_iter):
+        # Coordinate descent on the dual converges geometrically, at a rate set by
+        # how nearly parallel the constraint normals are. An opposing hard/soft pair
+        # (a CLF asking for exactly the motion a barrier forbids) is the slowest
+        # case and needs several hundred sweeps before the slack reaches its
+        # optimum, far more than the SLSQP iteration budget. Sweep until the step is
+        # below tol, with a hard cap so a pathological problem still returns.
+        max_sweeps = max(600, self.max_iter * 4)
+        # Over-relaxation on the dual step. Plain coordinate descent crawls when two
+        # normals nearly oppose each other, which is exactly the CLF-against-barrier
+        # case; 1.8 converges on it in tens of sweeps instead of hundreds while
+        # staying inside the range where Gauss-Seidel is stable.
+        omega = self.relaxation
+        for _ in range(max_sweeps):
             max_d_lambda = 0.0
             for i in range(m):
                 viol = float(np.dot(a_mats[i], u) - s_vals[i] * delta - b_vals[i])
-                d_lam = viol / denoms[i]
+                d_lam = omega * viol / denoms[i]
                 new_lam = max(0.0, float(lambdas[i] + d_lam))
                 actual_d_lam = new_lam - lambdas[i]
                 if abs(actual_d_lam) > 1e-9:
@@ -281,4 +294,14 @@ class QPSolver:
             if not pushed:
                 break
 
-        return u, 0.0, QPStatus.FEASIBLE_RELAXED
+        # The hard barriers are satisfied, but the soft CLF constraints may still be
+        # violated; report the slack they actually need instead of claiming the
+        # reference was tracked.
+        slack = 0.0
+        for c in constraints:
+            if c.is_hard:
+                continue
+            a = np.asarray(c.a, dtype=np.float64)
+            slack = max(slack, float(np.dot(a, u) - c.b))
+
+        return u, max(0.0, slack), QPStatus.FEASIBLE_RELAXED
