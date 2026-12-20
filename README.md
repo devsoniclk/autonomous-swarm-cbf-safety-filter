@@ -184,3 +184,9 @@ implemented here.
 ## 6. License
 
 MIT License. Copyright (c) 2026 Lakshitha Dananjaya.
+
+## Tests
+
+```bash
+python3 -m pytest
+```
