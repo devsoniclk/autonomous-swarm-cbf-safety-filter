@@ -6,6 +6,8 @@ Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
 
 import os
 
+import pytest
+
 from autonomous_swarm_cbf.audit import SovereigntyAndSecretAuditor
 
 
@@ -62,3 +64,26 @@ def test_auditor_license():
     res_gpl = auditor.audit_license(gpl_license)
     assert res_gpl["is_compliant"] is False
     assert res_gpl["has_copyleft_contamination"] is True
+
+
+def test_auditor_missing_path_vetoes_release(tmp_path):
+    auditor = SovereigntyAndSecretAuditor()
+    missing = str(tmp_path / "does_not_exist")
+
+    res = auditor.audit_file_or_directory(missing)
+    assert res["release_veto"] is True
+    assert res["files_scanned"] == 0
+    assert any("Path not found" in r for r in res["veto_reasons"])
+
+
+def test_cli_audit_missing_path_exits_nonzero(tmp_path, monkeypatch, capsys):
+    from autonomous_swarm_cbf.cli import main
+
+    missing = str(tmp_path / "does_not_exist")
+    monkeypatch.setattr("sys.argv", ["swarm-cbf", "audit", "--path", missing])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert "CLEARED" not in out
+    assert "Path not found" in out

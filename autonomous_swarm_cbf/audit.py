@@ -79,7 +79,18 @@ class SovereigntyAndSecretAuditor:
     def audit_file_or_directory(self, target_path: str) -> dict[str, Any]:
         """Run full security suite over file or directory."""
         if not os.path.exists(target_path):
-            return {"error": f"Path not found: {target_path}", "passed": False}
+            # A path that does not exist scanned nothing, so it must not clear a
+            # release: a typo in a CI step would otherwise pass the gate.
+            return {
+                "target": target_path,
+                "error": f"Path not found: {target_path}",
+                "passed": False,
+                "files_scanned": 0,
+                "secret_findings": [],
+                "provenance_violations": [],
+                "release_veto": True,
+                "veto_reasons": [f"Path not found: {target_path}"],
+            }
 
         results = {
             "target": target_path,
