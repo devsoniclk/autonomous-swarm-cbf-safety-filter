@@ -91,15 +91,24 @@ graph TD
 
 ## 2. Benchmark Verification: 16-Agent Antipodal Circular Swap
 
-In the canonical antipodal swap benchmark, 16 agents positioned on a circle of radius $4.0\text{ m}$ transit simultaneously through the origin $(0, 0)$ surrounded by static obstacles.
+In the canonical antipodal swap benchmark, 16 agents positioned on a circle of radius $4.0\text{ m}$ are each commanded to the diametrically opposite point, so every path crosses the origin $(0, 0)$, which is surrounded by 4 static obstacles. The table below is the output of
+
+```bash
+swarm-cbf run-benchmark --agents 16 --radius 4.0 --obstacles 4 --json
+```
+
+over the default $10\text{ s}$ horizon ($200$ steps of $\Delta t = 50\text{ ms}$), with $D_s = 0.35\text{ m}$. Latency was measured on a single 2.1 GHz Xeon core and varies by machine; the other figures are deterministic.
 
 | Metric | Nominal (Unfiltered) | Potential Field (APF) | Decentralized CLF-CBF-QP |
 | :--- | :--- | :--- | :--- |
-| **Minimum Inter-Agent Distance** | $0.000\text{ m}$ | $0.332\text{ m}$ | $\mathbf{0.550\text{ m}}$ (Strictly $\ge D_s$) |
-| **Physical Collisions** | $1,064$ collisions | $220$ collisions | $\mathbf{0}$ (Zero Collisions) |
-| **Invariance Violations** ($h < 0$) | $1,360$ violations | $1,112$ violations | $\mathbf{0}$ (Zero Violations) |
-| **Forward Set Invariance Rate** | $0.0\%$ | $18.4\%$ | $\mathbf{100.0\%}$ |
-| **Solve Latency per Step** | $< 0.1\text{ ms}$ | $0.7\text{ ms}$ | $< 0.3\text{ ms}$ (Real-Time Capable) |
+| **Minimum Inter-Agent Distance** | $-0.075\text{ m}$ | $0.749\text{ m}$ | $\mathbf{0.350\text{ m}}$ ($= D_s$) |
+| **Physical Collisions** | $1,008$ | $0$ | $\mathbf{0}$ |
+| **Invariance Violations** ($h < 0$) | $1,190$ | $0$ | $\mathbf{0}$ |
+| **Forward Set Invariance Rate** | $96.8\%$ | $100.0\%$ | $\mathbf{100.0\%}$ |
+| **Mean Solve Latency per Agent Step** | $< 0.01\text{ ms}$ | $0.06\text{ ms}$ | $6.2\text{ ms}$ |
+| **Goals Reached** | $16 / 16$ | $0 / 16$ | $0 / 16$ |
+
+The minimum distance folds obstacle clearance into the same scale as agent spacing, so a negative value means an agent's centre entered an obstacle. The filter holds every pair at or above $D_s$, but the symmetric swap ends in a deadlock near the origin; see Known Limitations.
 
 ---
 
@@ -178,6 +187,31 @@ infeasible and degraded to the emergency stop.
 Keep `scipy` installed. The correct fix is an active-set or interior-point solve
 that carries the norm constraint through the optimization; that is not
 implemented here.
+
+### Symmetric scenarios deadlock
+
+The filter returns the command closest to the nominal one that keeps every
+barrier, and nothing in it prefers passing a neighbour on one side. In the
+antipodal swap every agent heads straight at the origin, so the agents meet near
+the centre, the barriers cancel the remaining goal seeking motion, and the swarm
+comes to rest. In the benchmark above the agents stop within about $1\text{ m}$
+of the origin after roughly $10\text{ s}$ and are still there after
+$30\text{ s}$. Breaking the symmetry (perturbed start positions, a small
+rotational bias in the nominal controller) is left to the caller.
+
+### Double integrator mode can collide at speed
+
+The guarantees above are for `single_integrator` mode. In `double_integrator`
+mode only `max_accel` bounds the command and `max_speed` is not enforced,
+neighbours are only considered inside `sensing_radius` (2.5 m by default), and
+the HOCBF is only invariant for agents that start with $\psi_1 \ge 0$.
+Agents that accelerate across open space enter sensing range already closing
+faster than the barrier allows, and the HOCBF constraint then does not stop
+them. Measured with the `simulate_antipodal_swap` tool
+(`dynamics="double_integrator"`, `compare_all=False`): 2 agents on an
+$8\text{ m}$ circle with no obstacles reach $6.9\text{ m/s}$ each and collide
+(minimum distance $0.13\text{ m}$), and the 16 agent, 4 obstacle benchmark
+records 190 collisions.
 
 ---
 
