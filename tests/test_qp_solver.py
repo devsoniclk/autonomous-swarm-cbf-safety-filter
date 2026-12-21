@@ -109,3 +109,50 @@ def test_solve_without_scipy_keeps_slack(monkeypatch):
     assert u_opt[0] <= 1e-3
     assert slack >= 0.5
     assert status == QPStatus.FEASIBLE_RELAXED
+
+
+def test_emergency_fallback_reports_infeasible_when_barriers_conflict():
+    """Two hard barriers that no command can satisfy must not be reported as solved."""
+    solver = QPSolver()
+    # Neighbours pinching the agent from both sides: u_x <= -0.2 and u_x >= 0.2.
+    constraints = [
+        LinearConstraint(a=[1.0, 0.0], b=-0.2, is_hard=True),
+        LinearConstraint(a=[-1.0, 0.0], b=-0.2, is_hard=True),
+    ]
+
+    u_opt, _slack, status, _ = solver.solve(np.array([0.0, 1.0]), constraints, u_max=1.5)
+
+    assert status == QPStatus.INFEASIBLE
+    assert any(c.evaluate(u_opt) > 1e-6 for c in constraints)
+
+
+def test_emergency_fallback_reports_infeasible_for_coincident_neighbour():
+    """A neighbour at the same position gives a zero normal and an unsatisfiable barrier."""
+    from autonomous_swarm_cbf.safety_filter import SwarmSafetyFilter
+    from autonomous_swarm_cbf.types import AgentState
+
+    safety_filter = SwarmSafetyFilter()
+    ego = AgentState(id="ego", position=[0.0, 0.0], target=[1.0, 0.0])
+    twin = AgentState(id="twin", position=[0.0, 0.0])
+
+    res = safety_filter.filter_agent(ego, [twin], [])
+
+    assert res.status == QPStatus.INFEASIBLE
+    assert res.forward_invariant is False
+
+
+def test_emergency_stop_reports_clf_slack():
+    """Stopping leaves the CLF unmet; the reported slack must say by how much."""
+    solver = QPSolver()
+    constraints = [
+        LinearConstraint(a=[0.0, 1.0], b=0.0, is_hard=True),
+        LinearConstraint(a=[0.0, -1.0], b=-2.0, is_hard=False),
+    ]
+
+    u_fb, slack_fb, status_fb = solver._solve_emergency_fallback(
+        np.array([0.0, 1.0]), constraints, u_max=1.5, dim=2
+    )
+
+    assert np.allclose(u_fb, 0.0)
+    assert slack_fb == pytest.approx(2.0)
+    assert status_fb == QPStatus.FEASIBLE_RELAXED
