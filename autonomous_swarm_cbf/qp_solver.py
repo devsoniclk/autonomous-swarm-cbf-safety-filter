@@ -115,6 +115,15 @@ class QPSolver:
                 return False
         return True
 
+    @staticmethod
+    def _required_slack(u: np.ndarray, constraints: list[LinearConstraint]) -> float:
+        """Smallest delta >= 0 that satisfies every soft constraint at u."""
+        slack = 0.0
+        for c in constraints:
+            if not c.is_hard:
+                slack = max(slack, float(np.dot(c.a, u) - c.b))
+        return slack
+
     def _solve_scipy(
         self,
         u_nom: np.ndarray,
@@ -123,25 +132,34 @@ class QPSolver:
         dim: int,
     ) -> tuple[np.ndarray, float, QPStatus]:
         """Solve using SLSQP via SciPy."""
-        # Decision variable: z = [u_0, ..., u_{dim-1}, delta]
+        # Decision variable: z = [u_0, ..., u_{dim-1}, w] with delta = w * scale.
+        #
+        # The slack a far goal needs grows with the squared distance (the CLF bound
+        # is -gamma * ||p - p_target||^2), so delta can be thousands of times larger
+        # than u. Left unscaled, SLSQP stalls on that ill conditioning and reports a
+        # line search failure, and the agent is stopped by the emergency fallback.
+        # Scale the slack and the objective so every variable is order one.
         x0 = np.zeros(dim + 1, dtype=np.float64)
         x0[:dim] = np.clip(u_nom, -u_max, u_max)
         norm_u = np.linalg.norm(x0[:dim])
         if norm_u > u_max and norm_u > 1e-9:
             x0[:dim] = (x0[:dim] / norm_u) * u_max
-        x0[dim] = 0.0
+        delta0 = self._required_slack(x0[:dim], constraints)
+        scale = max(1.0, delta0)
+        x0[dim] = delta0 / scale
+        f_scale = scale**2
 
         def objective(z: np.ndarray) -> float:
             u = z[:dim]
-            delta = z[dim]
+            delta = z[dim] * scale
             cost = 0.5 * np.sum((u - u_nom) ** 2) + 0.5 * self.slack_weight * (delta**2)
-            return float(cost)
+            return float(cost / f_scale)
 
         def grad_obj(z: np.ndarray) -> np.ndarray:
             g = np.zeros(dim + 1, dtype=np.float64)
             g[:dim] = z[:dim] - u_nom
-            g[dim] = self.slack_weight * z[dim]
-            return g
+            g[dim] = self.slack_weight * z[dim] * scale**2
+            return g / f_scale
 
         scipy_constraints = []
 
@@ -159,16 +177,15 @@ class QPSolver:
 
             def ineq_fn(z: np.ndarray, a_vec=a, b_val=b, hard=is_hard) -> float:
                 u = z[:dim]
-                delta = z[dim]
                 lhs = np.dot(a_vec, u)
                 if not hard:
-                    lhs -= delta
+                    lhs -= z[dim] * scale
                 return float(b_val - lhs)
 
             scipy_constraints.append({"type": "ineq", "fun": ineq_fn})
 
         # Bounds: u in [-u_max, u_max], delta >= 0
-        bounds = [(-u_max, u_max)] * dim + [(0.0, 1000.0)]
+        bounds = [(-u_max, u_max)] * dim + [(0.0, None)]
 
         try:
             res = minimize(
@@ -181,13 +198,21 @@ class QPSolver:
                 options={"maxiter": self.max_iter, "ftol": self.tol, "disp": False},
             )
 
-            if res.success:
-                u_res = res.x[:dim]
-                delta_res = max(0.0, float(res.x[dim]))
+            # SLSQP often stops one line search short of its tolerance and reports
+            # failure at a point that already satisfies every hard constraint. That
+            # point is still a safe command and is far closer to the optimum than
+            # what the fallback solver produces, so keep it. Pull it back onto the
+            # actuator limit if it overshoots by rounding, and use the slack that
+            # command actually needs.
+            u_res = np.array(res.x[:dim], dtype=np.float64)
+            norm_res = float(np.linalg.norm(u_res))
+            if norm_res > u_max:
+                u_res *= u_max / norm_res
+            delta_res = self._required_slack(u_res, constraints)
+            if res.success or self._is_feasible(u_res, delta_res, constraints, u_max):
                 status = QPStatus.FEASIBLE_RELAXED if delta_res > 1e-4 else QPStatus.OPTIMAL
                 return u_res, delta_res, status
-            else:
-                return self._solve_projected_gradient(u_nom, constraints, u_max, dim)
+            return self._solve_projected_gradient(u_nom, constraints, u_max, dim)
         except (ValueError, RuntimeError, TypeError, np.linalg.LinAlgError):
             return self._solve_projected_gradient(u_nom, constraints, u_max, dim)
 
