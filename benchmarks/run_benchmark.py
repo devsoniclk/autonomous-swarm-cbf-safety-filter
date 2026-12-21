@@ -13,6 +13,12 @@ from autonomous_swarm_cbf.simulator import SwarmSimulator
 console = Console()
 
 
+def _zero_count_cell(count: int) -> str:
+    if count == 0:
+        return "[green]0 (Zero)[/green]"
+    return f"[red]{count}[/red]"
+
+
 def main():
     sim = SwarmSimulator.create_antipodal_circle_scenario(
         n_agents=16,
@@ -41,13 +47,13 @@ def main():
         "Collisions",
         str(unf.physical_collisions),
         str(apf.physical_collisions),
-        f"[green]{cbf.physical_collisions} (Zero)[/green]",
+        _zero_count_cell(cbf.physical_collisions),
     )
     table.add_row(
         "Invariance Violations",
         str(unf.invariance_violations),
         str(apf.invariance_violations),
-        f"[green]{cbf.invariance_violations} (Zero)[/green]",
+        _zero_count_cell(cbf.invariance_violations),
     )
     table.add_row(
         "Forward Invariance Rate",

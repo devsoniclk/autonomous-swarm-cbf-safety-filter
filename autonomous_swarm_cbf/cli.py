@@ -20,6 +20,13 @@ from autonomous_swarm_cbf.server import SwarmCBFMCPServer, run_stdio_server
 console = Console()
 
 
+def _zero_count_cell(count: int, zero_label: str) -> str:
+    """Render a CLF-CBF-QP count, claiming the zero label only when it is zero."""
+    if count == 0:
+        return f"[bold green]0 ({zero_label})[/bold green]"
+    return f"[bold red]{count}[/bold red]"
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Autonomous Swarm Control Barrier Functions (CBF) & Safety Verification"
@@ -139,13 +146,13 @@ def main():
                 "Physical Collisions",
                 str(unf.get("physical_collisions", 0)),
                 str(apf.get("physical_collisions", 0)),
-                f"[bold green]{cbf.get('physical_collisions', 0)} (Zero Collisions)[/bold green]",
+                _zero_count_cell(cbf.get("physical_collisions", 0), "Zero Collisions"),
             )
             table.add_row(
                 "Invariance Violations (h < 0)",
                 str(unf.get("invariance_violations", 0)),
                 str(apf.get("invariance_violations", 0)),
-                f"[bold green]{cbf.get('invariance_violations', 0)} (Zero Violations)[/bold green]",
+                _zero_count_cell(cbf.get("invariance_violations", 0), "Zero Violations"),
             )
             table.add_row(
                 "Forward Invariance Rate",
