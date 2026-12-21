@@ -5,6 +5,7 @@ Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
 """
 
 import numpy as np
+import pytest
 
 from autonomous_swarm_cbf.safety_filter import SwarmSafetyFilter
 from autonomous_swarm_cbf.types import AgentState, DynamicsType, Obstacle, QPStatus
@@ -85,3 +86,36 @@ def test_filter_swarm_batch():
     assert len(results) == 3
     for r in results:
         assert r.status in [QPStatus.OPTIMAL, QPStatus.FEASIBLE_RELAXED]
+
+
+@pytest.mark.parametrize(
+    "target",
+    [[10.0, 10.0 / 3.0], [40.0, 0.0], [-120.0, 75.0], [3000.0, -1000.0]],
+)
+def test_distant_goal_does_not_freeze_free_agent(target):
+    # With nothing nearby the safe command is the nominal one. A distant goal
+    # needs a large CLF slack; the filter must not turn that into a stop.
+    safety_filter = SwarmSafetyFilter(dynamics=DynamicsType.SINGLE_INTEGRATOR)
+    agent = AgentState(id="far", position=[0.0, 0.0], target=target, max_speed=1.5)
+
+    res = safety_filter.filter_agent(agent, [], [])
+
+    assert np.allclose(res.u_safe_array(), res.u_nominal, atol=1e-4)
+    assert np.linalg.norm(res.u_safe_array()) == pytest.approx(1.5, abs=1e-4)
+    clf = safety_filter.clf.build_clf_constraint(agent)
+    assert res.slack == pytest.approx(clf.evaluate(res.u_safe_array()), rel=1e-6)
+
+
+def test_distant_goal_with_obstacle_keeps_moving_safely():
+    safety_filter = SwarmSafetyFilter(dynamics=DynamicsType.SINGLE_INTEGRATOR)
+    agent = AgentState(id="far", position=[0.0, 0.0], target=[60.0, 20.0], max_speed=1.5)
+    obs = Obstacle(id="side", position=[0.0, 0.8], radius=0.3)
+
+    res = safety_filter.filter_agent(agent, [], [obs])
+    u = res.u_safe_array()
+
+    assert np.linalg.norm(u) > 1.0
+    assert (
+        safety_filter.obstacle_cbf.build_single_integrator_constraint(agent, obs).evaluate(u)
+        <= 1e-6
+    )
