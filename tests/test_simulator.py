@@ -52,3 +52,41 @@ def test_comparative_benchmark_execution():
     assert cbf_metrics.physical_collisions == 0
     assert cbf_metrics.forward_invariance_rate >= 0.99
     assert cbf_metrics.min_inter_agent_distance >= cbf_metrics.safe_distance_threshold - 0.05
+
+
+def test_metrics_use_each_pairs_own_radii():
+    from autonomous_swarm_cbf.types import AgentState
+
+    # A large agent listed first, far away, must not set the collision distance
+    # for two small agents resting at a clearance that is safe for their size.
+    big = AgentState(id="big", position=[10.0, 10.0], radius=0.5)
+    small_a = AgentState(id="small_a", position=[0.0, 0.0], radius=0.1)
+    small_b = AgentState(id="small_b", position=[0.3, 0.0], radius=0.1)
+    sim = SwarmSimulator(agents=[big, small_a, small_b])
+
+    metrics = sim.run_simulation(controller="unfiltered", t_max=0.5)
+    assert metrics.physical_collisions == 0
+    assert metrics.invariance_violations == 0
+
+    # Two large agents overlapping must count as a collision even when a small
+    # agent happens to be listed first.
+    tiny = AgentState(id="tiny", position=[10.0, 10.0], radius=0.05)
+    big_a = AgentState(id="big_a", position=[0.0, 0.0], radius=0.5)
+    big_b = AgentState(id="big_b", position=[0.6, 0.0], radius=0.5)
+    sim = SwarmSimulator(agents=[tiny, big_a, big_b])
+
+    metrics = sim.run_simulation(controller="unfiltered", t_max=0.5)
+    assert metrics.physical_collisions == metrics.total_steps
+    assert metrics.invariance_violations == metrics.total_steps
+
+
+def test_obstacle_metrics_use_each_agents_radius():
+    from autonomous_swarm_cbf.types import AgentState, Obstacle
+
+    small = AgentState(id="small", position=[10.0, 10.0], radius=0.05)
+    big = AgentState(id="big", position=[0.0, 0.0], radius=0.5)
+    obs = Obstacle(id="o", position=[0.6, 0.0], radius=0.2)
+    sim = SwarmSimulator(agents=[small, big], obstacles=[obs])
+
+    metrics = sim.run_simulation(controller="unfiltered", t_max=0.5)
+    assert metrics.physical_collisions == metrics.total_steps

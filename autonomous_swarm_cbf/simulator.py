@@ -228,25 +228,28 @@ class SwarmSimulator:
         # Safety threshold: Ds = 2 * r_agent + buffer
         sample_r = self.agents[0].radius if self.agents else 0.15
         ds_threshold = 2.0 * sample_r + self.filter_engine.rcbf.buffer_distance
-        collision_threshold = 2.0 * sample_r
 
         for _ in range(steps):
             st = self.step(controller=controller)
             all_solve_times.extend(st)
 
-            # Check pairwise agent distances
+            # Check pairwise agent distances. Thresholds come from each pair's own
+            # radii, the same ones the filter's barriers use, so a swarm with mixed
+            # agent sizes is scored against the clearances it was asked to keep.
             n = len(self.agents)
             for i in range(n):
-                pi = self.agents[i].pos_array()
+                agent_i = self.agents[i]
+                pi = agent_i.pos_array()
                 for j in range(i + 1, n):
-                    pj = self.agents[j].pos_array()
+                    agent_j = self.agents[j]
+                    pj = agent_j.pos_array()
                     dist = float(np.linalg.norm(pi - pj))
                     min_inter_dist = min(min_inter_dist, dist)
 
                     total_evaluations += 1
-                    if dist < collision_threshold:
+                    if dist < agent_i.radius + agent_j.radius:
                         physical_collisions += 1
-                    if dist < ds_threshold:
+                    if dist < self.filter_engine.rcbf.safe_distance(agent_i, agent_j):
                         invariance_violations += 1
                     else:
                         satisfied_evaluations += 1
@@ -255,13 +258,11 @@ class SwarmSimulator:
                 for obs in self.obstacles:
                     p_obs = obs.pos_array()
                     dist_obs = float(np.linalg.norm(pi - p_obs))
-                    min_inter_dist = min(min_inter_dist, dist_obs - obs.radius + sample_r)
-                    r_obs_safe = (
-                        sample_r + obs.radius + self.filter_engine.obstacle_cbf.buffer_distance
-                    )
+                    min_inter_dist = min(min_inter_dist, dist_obs - obs.radius + agent_i.radius)
+                    r_obs_safe = self.filter_engine.obstacle_cbf.safe_radius(agent_i, obs)
 
                     total_evaluations += 1
-                    if dist_obs < (sample_r + obs.radius):
+                    if dist_obs < (agent_i.radius + obs.radius):
                         physical_collisions += 1
                     if dist_obs < r_obs_safe:
                         invariance_violations += 1
