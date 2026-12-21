@@ -90,3 +90,31 @@ def test_server_stdio_server_loop(monkeypatch):
     parsed = json.loads(output.strip())
     assert parsed["id"] == 10
     assert "tools" in parsed["result"]
+
+
+def test_server_stdio_errors_carry_request_id(monkeypatch):
+    lines = [
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 41,
+                "method": "filter_control_command",
+                "params": {"unexpected": 1},
+            }
+        ),
+        "{not json",
+        json.dumps({"jsonrpc": "2.0", "id": 42, "method": "tools/list"}),
+    ]
+    monkeypatch.setattr("sys.stdin", io.StringIO("\n".join(lines) + "\n"))
+    fake_stdout = io.StringIO()
+    monkeypatch.setattr("sys.stdout", fake_stdout)
+
+    run_stdio_server()
+    responses = [json.loads(x) for x in fake_stdout.getvalue().splitlines()]
+
+    assert responses[0]["id"] == 41
+    assert responses[0]["error"]["code"] == -32603
+    assert "id" in responses[1] and responses[1]["id"] is None
+    assert responses[1]["error"]["code"] == -32700
+    assert responses[2]["id"] == 42
+    assert "tools" in responses[2]["result"]

@@ -257,15 +257,30 @@ def run_stdio_server():
         line = line.strip()
         if not line:
             continue
+        # JSON-RPC 2.0 requires every response, errors included, to carry the
+        # request id (null when it could not be read) so the client can match it.
+        req_id = None
         try:
             req = json.loads(line)
-            resp = server.handle_request(req)
-            sys.stdout.write(json.dumps(resp) + "\n")
-            sys.stdout.flush()
-        except Exception as e:  # noqa: BLE001
-            err_resp = {"jsonrpc": "2.0", "error": {"code": -32603, "message": str(e)}}
-            sys.stdout.write(json.dumps(err_resp) + "\n")
-            sys.stdout.flush()
+        except json.JSONDecodeError as e:
+            resp = {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": f"Parse error: {e}"},
+            }
+        else:
+            try:
+                if isinstance(req, dict):
+                    req_id = req.get("id")
+                resp = server.handle_request(req)
+            except Exception as e:  # noqa: BLE001
+                resp = {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32603, "message": str(e)},
+                }
+        sys.stdout.write(json.dumps(resp) + "\n")
+        sys.stdout.flush()
 
 
 if __name__ == "__main__":
