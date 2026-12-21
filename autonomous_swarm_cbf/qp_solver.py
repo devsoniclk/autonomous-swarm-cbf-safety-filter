@@ -293,40 +293,45 @@ class QPSolver:
         u_max: float,
         dim: int,
     ) -> tuple[np.ndarray, float, QPStatus]:
-        """Emergency braking & minimum norm solver preserving hard barrier safety."""
+        """Emergency braking & minimum norm solver preserving hard barrier safety.
+
+        Returns INFEASIBLE when no command inside the actuator limit satisfies every
+        hard barrier (for example two neighbours pinching the agent from opposite
+        sides, or a neighbour at the same position), so callers can tell a safe
+        stop from a command that still violates a barrier.
+        """
         # Only keep hard barriers
         hard_constraints = [c for c in constraints if c.is_hard]
 
         # Try zero control (full stop)
-        zero_u = np.zeros(dim, dtype=np.float64)
-        if self._is_feasible(zero_u, 0.0, hard_constraints, u_max):
-            return zero_u, 0.0, QPStatus.FEASIBLE_RELAXED
+        u = np.zeros(dim, dtype=np.float64)
+        if not self._is_feasible(u, 0.0, hard_constraints, u_max):
+            # Gradient projection strictly against hard barrier normals
+            for _ in range(50):
+                pushed = False
+                for c in hard_constraints:
+                    a = np.asarray(c.a, dtype=np.float64)
+                    viol = float(np.dot(a, u) - c.b)
+                    if viol > 0.0:
+                        a_norm_sq = float(np.sum(a**2)) + 1e-9
+                        u -= (viol / a_norm_sq) * a
+                        pushed = True
+                norm_u = np.linalg.norm(u)
+                if norm_u > u_max and norm_u > 1e-9:
+                    u = (u / norm_u) * u_max
+                if not pushed:
+                    break
 
-        # Gradient projection strictly against hard barrier normals
-        u = zero_u.copy()
-        for _ in range(50):
-            pushed = False
-            for c in hard_constraints:
-                a = np.asarray(c.a, dtype=np.float64)
-                viol = float(np.dot(a, u) - c.b)
-                if viol > 0.0:
-                    a_norm_sq = float(np.sum(a**2)) + 1e-9
-                    u -= (viol / a_norm_sq) * a
-                    pushed = True
-            norm_u = np.linalg.norm(u)
-            if norm_u > u_max and norm_u > 1e-9:
-                u = (u / norm_u) * u_max
-            if not pushed:
-                break
-
-        # The hard barriers are satisfied, but the soft CLF constraints may still be
-        # violated; report the slack they actually need instead of claiming the
-        # reference was tracked.
+        # Report the slack the soft CLF constraints actually need at the returned
+        # command instead of claiming the reference was tracked.
         slack = 0.0
         for c in constraints:
             if c.is_hard:
                 continue
             a = np.asarray(c.a, dtype=np.float64)
             slack = max(slack, float(np.dot(a, u) - c.b))
+        slack = max(0.0, slack)
 
-        return u, max(0.0, slack), QPStatus.FEASIBLE_RELAXED
+        if not self._is_feasible(u, 0.0, hard_constraints, u_max):
+            return u, slack, QPStatus.INFEASIBLE
+        return u, slack, QPStatus.FEASIBLE_RELAXED
