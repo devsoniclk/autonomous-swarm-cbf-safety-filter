@@ -10,7 +10,7 @@ from enum import Enum
 from typing import Any
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class DynamicsType(str, Enum):
@@ -64,6 +64,14 @@ class AgentState(BaseModel):
     max_accel: float = Field(default=3.0, description="Maximum acceleration magnitude (m/s^2)")
     target: list[float] | None = Field(default=None, description="Goal target position")
 
+    @model_validator(mode="after")
+    def _default_velocity_matches_position(self) -> AgentState:
+        # The [0, 0] default only fits planar agents; a 3D agent built without a
+        # velocity would otherwise break the double integrator barriers.
+        if "velocity" not in self.model_fields_set:
+            self.velocity = [0.0] * len(self.position)
+        return self
+
     def pos_array(self) -> np.ndarray:
         return np.asarray(self.position, dtype=np.float64)
 
@@ -89,6 +97,12 @@ class Obstacle(BaseModel):
         description="Velocity vector [vx, vy] for dynamic obstacles",
     )
     is_dynamic: bool = Field(default=False, description="Whether obstacle is moving")
+
+    @model_validator(mode="after")
+    def _default_velocity_matches_position(self) -> Obstacle:
+        if "velocity" not in self.model_fields_set:
+            self.velocity = [0.0] * len(self.position)
+        return self
 
     def pos_array(self) -> np.ndarray:
         return np.asarray(self.position, dtype=np.float64)
