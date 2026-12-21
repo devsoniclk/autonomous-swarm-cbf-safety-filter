@@ -6,6 +6,8 @@ Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
 
 import json
 
+from rich.console import Console
+
 from autonomous_swarm_cbf.server import SwarmCBFMCPServer
 
 
@@ -167,3 +169,42 @@ def test_cli_audit_json(monkeypatch, capsys):
     captured = capsys.readouterr()
     data = json.loads(captured.out)
     assert data["release_veto"] is False
+
+
+def test_cli_benchmark_does_not_claim_zero_when_filter_collides(monkeypatch, capsys):
+    from autonomous_swarm_cbf import cli
+
+    def fake_results(self, **kwargs):
+        metrics = {
+            "min_inter_agent_distance": 0.1,
+            "physical_collisions": 7,
+            "invariance_violations": 9,
+            "forward_invariance_rate": 0.5,
+            "mean_solve_time_ms": 0.1,
+            "goal_reached_count": 0,
+        }
+        return {"unfiltered": metrics, "apf": metrics, "clf_cbf_qp": metrics}
+
+    monkeypatch.setattr(cli.SwarmCBFMCPServer, "simulate_antipodal_swap", fake_results)
+    monkeypatch.setattr(cli, "console", Console(width=200))
+    monkeypatch.setattr("sys.argv", ["swarm-cbf", "run-benchmark", "--agents", "4"])
+    cli.main()
+    out = capsys.readouterr().out
+    assert "Zero Collisions" not in out
+    assert "Zero Violations" not in out
+
+
+def test_cli_benchmark_labels_zero_counts(monkeypatch, capsys):
+    from autonomous_swarm_cbf import cli
+
+    def fake_results(self, **kwargs):
+        metrics = {"physical_collisions": 0, "invariance_violations": 0}
+        return {"unfiltered": metrics, "apf": metrics, "clf_cbf_qp": metrics}
+
+    monkeypatch.setattr(cli.SwarmCBFMCPServer, "simulate_antipodal_swap", fake_results)
+    monkeypatch.setattr(cli, "console", Console(width=200))
+    monkeypatch.setattr("sys.argv", ["swarm-cbf", "run-benchmark", "--agents", "4"])
+    cli.main()
+    out = capsys.readouterr().out
+    assert "Zero Collisions" in out
+    assert "Zero Violations" in out
