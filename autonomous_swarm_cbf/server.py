@@ -46,7 +46,7 @@ class SwarmCBFMCPServer:
         radius: float = 0.15,
     ) -> dict[str, Any]:
         """Filter a control command through decentralized reciprocal Control Barrier Functions."""
-        vel = velocity or [0.0, 0.0]
+        vel = velocity or [0.0] * len(position)
         ego = AgentState(
             id=agent_id,
             position=position,
@@ -59,11 +59,12 @@ class SwarmCBFMCPServer:
 
         nbr_objs = []
         for n in neighbors or []:
+            nbr_pos = n.get("position", [0.0] * len(position))
             nbr_objs.append(
                 AgentState(
                     id=n.get("id", "nbr"),
-                    position=n.get("position", [0.0, 0.0]),
-                    velocity=n.get("velocity", [0.0, 0.0]),
+                    position=nbr_pos,
+                    velocity=n.get("velocity", [0.0] * len(nbr_pos)),
                     radius=n.get("radius", radius),
                     max_speed=n.get("max_speed", max_speed),
                     max_accel=n.get("max_accel", max_accel),
@@ -72,12 +73,13 @@ class SwarmCBFMCPServer:
 
         obs_objs = []
         for o in obstacles or []:
+            obs_pos = o.get("position", [0.0] * len(position))
             obs_objs.append(
                 Obstacle(
                     id=o.get("id", "obs"),
-                    position=o.get("position", [0.0, 0.0]),
+                    position=obs_pos,
                     radius=o.get("radius", 0.25),
-                    velocity=o.get("velocity", [0.0, 0.0]),
+                    velocity=o.get("velocity", [0.0] * len(obs_pos)),
                     is_dynamic=o.get("is_dynamic", False),
                 )
             )

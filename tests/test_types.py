@@ -91,3 +91,39 @@ def test_filter_result_and_metrics():
     )
     assert metrics.physical_collisions == 0
     assert metrics.forward_invariance_rate == 1.0
+
+
+def test_default_velocity_matches_position_dimension():
+    agent_3d = AgentState(id="a3", position=[0.0, 0.0, 1.0])
+    assert agent_3d.velocity == [0.0, 0.0, 0.0]
+    obs_3d = Obstacle(id="o3", position=[1.0, 0.0, 1.0])
+    assert obs_3d.velocity == [0.0, 0.0, 0.0]
+    # An explicit velocity is kept as given.
+    assert AgentState(id="a2", position=[0.0, 0.0], velocity=[1.0, 2.0]).velocity == [1.0, 2.0]
+
+
+def test_double_integrator_filters_3d_agents_without_velocity():
+    from autonomous_swarm_cbf.safety_filter import SwarmSafetyFilter
+    from autonomous_swarm_cbf.types import DynamicsType
+
+    safety_filter = SwarmSafetyFilter(dynamics=DynamicsType.DOUBLE_INTEGRATOR)
+    ego = AgentState(id="ego", position=[0.0, 0.0, 0.0], target=[1.0, 1.0, 1.0])
+    nbr = AgentState(id="nbr", position=[0.5, 0.0, 0.0])
+    obs = Obstacle(id="obs", position=[0.0, 0.6, 0.0])
+
+    res = safety_filter.filter_agent(ego, [nbr], [obs])
+    assert len(res.u_safe) == 3
+
+
+def test_server_filters_3d_double_integrator_without_velocities():
+    from autonomous_swarm_cbf.server import SwarmCBFMCPServer
+
+    res = SwarmCBFMCPServer().filter_control_command(
+        agent_id="ego",
+        position=[0.0, 0.0, 0.0],
+        target=[1.0, 1.0, 1.0],
+        neighbors=[{"id": "nbr", "position": [0.5, 0.0, 0.0]}],
+        obstacles=[{"id": "obs", "position": [0.0, 0.6, 0.0]}],
+        dynamics="double_integrator",
+    )
+    assert len(res["u_safe"]) == 3
