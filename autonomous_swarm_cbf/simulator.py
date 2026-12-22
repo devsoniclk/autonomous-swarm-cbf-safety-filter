@@ -221,7 +221,9 @@ class SwarmSimulator:
     ) -> SwarmMetrics:
         """Run complete scenario and compute formal verification metrics."""
         self.reset()
-        steps = int(t_max / self.dt)
+        # t_max / dt is often a hair under a whole number (0.3 / 0.05 is
+        # 5.999...), and int() would then drop the last step of the horizon.
+        steps = max(0, int(np.floor(t_max / self.dt + 1e-9)))
         all_solve_times: list[float] = []
 
         min_inter_dist = float("inf")
