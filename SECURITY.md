@@ -15,16 +15,25 @@ there is no private report form to link here. Until it is enabled:
 ## What the Security Audit workflow does and does not cover
 
 The `Security Audit` workflow runs `swarm-cbf audit --path autonomous_swarm_cbf`.
-That command checks three things, all of them about the tree rather than about
+That command checks two things, both of them about the tree rather than about
 how the code behaves:
 
 - **Leaked secrets**: strings matching the patterns in
-  `SecurityAuditor.SECRET_PATTERNS`.
-- **Licence contamination**: copyleft text, and whether the licence reads as
-  permissive.
-- **Provenance**: the author/org markers and the trailer the audit requires.
+  `SovereigntyAndSecretAuditor.SECRET_PATTERNS`, in every file it reads.
+- **Provenance**: the author/org markers and the trailer the audit requires, in
+  every `.py` file it reads.
 
-A green run means none of those three was found. It does **not** mean the code
+When the path is a directory, only `.py`, `.md`, `.toml`, `.yml` and `.yaml`
+files are read, so a secret in a `.env` or `.json` file is not found. Version
+control, cache and `node_modules` directories and virtualenvs (any directory
+holding a `pyvenv.cfg`) are skipped. A path that is a single file is read
+whatever its extension.
+
+The command does **not** check licences. `SovereigntyAndSecretAuditor.audit_license`
+can classify a licence text as permissive or copyleft, but the audit never calls
+it, so copyleft text in the tree does not block a release.
+
+A green run means neither of those two was found. It does **not** mean the code
 is free of exploitable defects. Nothing in the workflow exercises the safety
 filter, the QP solver or the server against adversarial input, and the solver
 path in particular has not been audited for inputs that make it slow or
