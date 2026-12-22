@@ -18,6 +18,7 @@ from autonomous_swarm_cbf.types import (
     Obstacle,
     SwarmMetrics,
     check_same_dimension,
+    check_unique_ids,
 )
 
 
@@ -41,6 +42,7 @@ class SwarmSimulator:
             dynamics: Dynamical system model
             filter_engine: Configured SwarmSafetyFilter instance
         """
+        check_unique_ids(agents)
         if agents:
             check_same_dimension(agents[0], [*agents[1:], *(obstacles or [])])
         self.initial_agents = [copy.deepcopy(a) for a in agents]
