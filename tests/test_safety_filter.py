@@ -119,3 +119,29 @@ def test_distant_goal_with_obstacle_keeps_moving_safely():
         safety_filter.obstacle_cbf.build_single_integrator_constraint(agent, obs).evaluate(u)
         <= 1e-6
     )
+
+
+@pytest.mark.parametrize(
+    ("neighbors", "obstacles", "culprit"),
+    [
+        # A one component neighbor used to broadcast onto the diagonal, [0.3, 0.3].
+        ([AgentState(id="flat", position=[0.3])], [], "neighbor 'flat'"),
+        ([AgentState(id="up", position=[1.0, 0.0, 0.0])], [], "neighbor 'up'"),
+        ([], [Obstacle(id="rock", position=[0.5])], "obstacle 'rock'"),
+    ],
+)
+def test_filter_rejects_states_of_another_dimension(neighbors, obstacles, culprit):
+    safety_filter = SwarmSafetyFilter()
+    agent = AgentState(id="ego", position=[0.0, 0.0])
+
+    with pytest.raises(ValueError, match=culprit):
+        safety_filter.filter_agent(agent, neighbors, obstacles, u_nominal=np.array([1.0, 0.0]))
+
+
+def test_nagumo_check_rejects_agents_of_different_dimensions():
+    safety_filter = SwarmSafetyFilter()
+    a = AgentState(id="a", position=[0.0, 0.0])
+    b = AgentState(id="b", position=[1.0, 0.0, 0.0])
+
+    with pytest.raises(ValueError, match="neighbor 'b' has 3 position components"):
+        safety_filter.verify_nagumo_condition(a, b, np.zeros(2), np.zeros(3))

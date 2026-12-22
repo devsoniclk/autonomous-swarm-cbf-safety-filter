@@ -157,3 +157,15 @@ def test_min_distance_is_none_when_nothing_was_measured(agents, t_max):
 
     assert metrics.min_inter_agent_distance is None
     json.dumps(metrics.model_dump(), allow_nan=False)
+
+
+def test_simulator_rejects_states_of_another_dimension():
+    agents = [
+        AgentState(id="a", position=[0.0, 0.0], target=[1.0, 0.0]),
+        AgentState(id="b", position=[2.0], target=[0.0]),
+    ]
+
+    with pytest.raises(ValueError, match="neighbor 'b' has 1 position components"):
+        SwarmSimulator(agents)
+    with pytest.raises(ValueError, match="obstacle 'o'"):
+        SwarmSimulator(agents[:1], [Obstacle(id="o", position=[1.0, 0.0, 0.0])])

@@ -20,6 +20,7 @@ from autonomous_swarm_cbf.types import (
     FilterResult,
     LinearConstraint,
     Obstacle,
+    check_same_dimension,
 )
 
 
@@ -120,6 +121,7 @@ class SwarmSafetyFilter:
         Returns:
             FilterResult containing filtered control u_safe and safety certificates
         """
+        check_same_dimension(agent, [*neighbors, *obstacles])
         pi = agent.pos_array()
         dim = len(pi)
 
@@ -223,6 +225,7 @@ class SwarmSafetyFilter:
         u_j: np.ndarray,
     ) -> tuple[bool, float]:
         """Formally test Nagumo set invariance condition dot(h) + alpha * h >= 0."""
+        check_same_dimension(agent_i, [agent_j])
         pi = agent_i.pos_array()
         pj = agent_j.pos_array()
         diff = pi - pj
