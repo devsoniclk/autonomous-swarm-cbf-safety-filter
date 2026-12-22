@@ -165,3 +165,13 @@ def test_nagumo_check_rejects_commands_it_cannot_check(u_i, u_j, message):
 
     with pytest.raises(ValueError, match=message):
         safety_filter.verify_nagumo_condition(a, b, np.asarray(u_i), np.asarray(u_j))
+
+
+def test_filter_swarm_rejects_duplicate_agent_ids():
+    agents = [
+        AgentState(id="x", position=[-0.3, 0.0], target=[1.0, 0.0]),
+        AgentState(id="x", position=[0.3, 0.0], target=[-1.0, 0.0]),
+    ]
+
+    with pytest.raises(ValueError, match="agent id 'x'"):
+        SwarmSafetyFilter().filter_swarm(agents, [])

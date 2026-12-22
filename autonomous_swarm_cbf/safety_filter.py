@@ -21,6 +21,7 @@ from autonomous_swarm_cbf.types import (
     LinearConstraint,
     Obstacle,
     check_same_dimension,
+    check_unique_ids,
 )
 
 
@@ -210,6 +211,7 @@ class SwarmSafetyFilter:
         nominal_controls: dict[str, np.ndarray] | None = None,
     ) -> list[FilterResult]:
         """Execute decentralized safety filtering across the entire swarm."""
+        check_unique_ids(agents)
         results = []
         for agent in agents:
             u_nom = nominal_controls.get(agent.id) if nominal_controls else None

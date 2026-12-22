@@ -146,6 +146,20 @@ def check_same_dimension(agent: AgentState, others: Iterable[AgentState | Obstac
             )
 
 
+def check_unique_ids(agents: Iterable[AgentState]) -> None:
+    """Raise if two agents share an id.
+
+    The filter recognises an agent in its own neighbor list by id, and commands
+    are keyed by id, so two agents with one id would ignore each other and both
+    be driven by whichever command was computed last.
+    """
+    seen: set[str] = set()
+    for agent in agents:
+        if agent.id in seen:
+            raise ValueError(f"agent id {agent.id!r} is used by more than one agent")
+        seen.add(agent.id)
+
+
 class FilterResult(BaseModel):
     """Result of real-time CLF-CBF-QP safety filter evaluation."""
 

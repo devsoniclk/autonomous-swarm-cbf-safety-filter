@@ -169,3 +169,15 @@ def test_simulator_rejects_states_of_another_dimension():
         SwarmSimulator(agents)
     with pytest.raises(ValueError, match="obstacle 'o'"):
         SwarmSimulator(agents[:1], [Obstacle(id="o", position=[1.0, 0.0, 0.0])])
+
+
+def test_simulator_rejects_duplicate_agent_ids():
+    # Two agents both called "x" never saw each other and were both driven by
+    # the second one's command, so the swap drifted left in lockstep.
+    agents = [
+        AgentState(id="x", position=[-1.0, 0.0], target=[1.0, 0.0]),
+        AgentState(id="x", position=[1.0, 0.0], target=[-1.0, 0.0]),
+    ]
+
+    with pytest.raises(ValueError, match="agent id 'x' is used by more than one agent"):
+        SwarmSimulator(agents)
