@@ -153,14 +153,17 @@ def main():
         dynamics = getattr(args, "dynamics", DynamicsType.SINGLE_INTEGRATOR.value)
 
         server = SwarmCBFMCPServer()
-        results = server.simulate_antipodal_swap(
-            n_agents=n_agents,
-            radius=radius,
-            n_obstacles=n_obs,
-            t_max=t_max,
-            dynamics=dynamics,
-            compare_all=True,
-        )
+        try:
+            results = server.simulate_antipodal_swap(
+                n_agents=n_agents,
+                radius=radius,
+                n_obstacles=n_obs,
+                t_max=t_max,
+                dynamics=dynamics,
+                compare_all=True,
+            )
+        except ValueError as e:
+            bench_parser.error(str(e))
 
         if getattr(args, "json", False):
             print(json.dumps(results, indent=2))
