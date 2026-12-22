@@ -42,7 +42,8 @@ class SwarmSimulator:
         """
         self.initial_agents = [copy.deepcopy(a) for a in agents]
         self.agents = [copy.deepcopy(a) for a in agents]
-        self.obstacles = [copy.deepcopy(o) for o in (obstacles or [])]
+        self.initial_obstacles = [copy.deepcopy(o) for o in (obstacles or [])]
+        self.obstacles = [copy.deepcopy(o) for o in self.initial_obstacles]
         self.dt = float(dt)
         self.dynamics = dynamics
         self.filter_engine = filter_engine or SwarmSafetyFilter(dynamics=dynamics)
@@ -51,6 +52,10 @@ class SwarmSimulator:
     def reset(self) -> None:
         """Reset simulation state to initial configuration."""
         self.agents = [copy.deepcopy(a) for a in self.initial_agents]
+        # Dynamic obstacles move during a run, so they have to be put back too, or
+        # every later run (each controller in a comparative benchmark) starts from
+        # wherever the previous run left them.
+        self.obstacles = [copy.deepcopy(o) for o in self.initial_obstacles]
         self.time = 0.0
 
     @classmethod

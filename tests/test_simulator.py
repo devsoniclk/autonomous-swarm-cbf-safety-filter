@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from autonomous_swarm_cbf.simulator import SwarmSimulator
+from autonomous_swarm_cbf.types import AgentState, Obstacle
 
 
 def test_create_antipodal_circle_scenario():
@@ -90,3 +91,35 @@ def test_obstacle_metrics_use_each_agents_radius():
 
     metrics = sim.run_simulation(controller="unfiltered", t_max=0.5)
     assert metrics.physical_collisions == metrics.total_steps
+
+
+def test_reset_restores_dynamic_obstacles():
+    """Each run must start from the same scene, moving obstacles included."""
+    agents = [AgentState(id="a", position=[-2.0, 0.0], target=[2.0, 0.0])]
+    obstacles = [
+        Obstacle(id="o", position=[0.0, 1.0], radius=0.2, velocity=[0.0, -0.5], is_dynamic=True)
+    ]
+    sim = SwarmSimulator(agents, obstacles)
+
+    first = sim.run_simulation(t_max=2.0)
+    second = sim.run_simulation(t_max=2.0)
+
+    assert second.model_dump(
+        exclude={"mean_solve_time_ms", "max_solve_time_ms"}
+    ) == first.model_dump(exclude={"mean_solve_time_ms", "max_solve_time_ms"})
+    sim.reset()
+    assert sim.obstacles[0].position == [0.0, 1.0]
+    assert obstacles[0].position == [0.0, 1.0]
+
+
+def test_comparative_benchmark_starts_every_controller_from_the_same_scene():
+    agents = [AgentState(id="a", position=[-2.0, 0.0], target=[2.0, 0.0])]
+    obstacles = [
+        Obstacle(id="o", position=[0.0, 1.0], radius=0.2, velocity=[0.0, -0.5], is_dynamic=True)
+    ]
+    sim = SwarmSimulator(agents, obstacles)
+
+    bench = sim.run_comparative_benchmark(t_max=2.0)
+    alone = SwarmSimulator(agents, obstacles).run_simulation(controller="unfiltered", t_max=2.0)
+
+    assert bench["unfiltered"].min_inter_agent_distance == alone.min_inter_agent_distance
