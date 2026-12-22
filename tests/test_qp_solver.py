@@ -196,3 +196,31 @@ def test_filter_agent_stops_on_non_finite_nominal():
 
     assert np.all(np.isfinite(res.u_safe_array()))
     assert res.status != QPStatus.OPTIMAL
+
+
+def test_three_dimensional_command_needs_no_dim_argument():
+    """dim follows u_nom, so a 3D command is solved in 3D rather than crashing."""
+    solver = QPSolver()
+    constraints = [LinearConstraint(a=[1.0, 0.0, 0.0], b=0.2, is_hard=True)]
+
+    u_opt, _slack, status, _ = solver.solve(np.array([1.0, 0.5, 0.3]), constraints, u_max=1.5)
+
+    assert u_opt.shape == (3,)
+    assert status == QPStatus.OPTIMAL
+    assert u_opt == pytest.approx([0.2, 0.5, 0.3], abs=1e-4)
+
+
+def test_non_finite_three_dimensional_command_brakes_in_three_dimensions():
+    solver = QPSolver()
+
+    u_opt, _slack, _status, _ = solver.solve(np.array([np.nan, 0.0, 0.0]), [], u_max=1.5)
+
+    assert u_opt.shape == (3,)
+    assert np.allclose(u_opt, 0.0)
+
+
+def test_dim_that_disagrees_with_the_command_is_rejected():
+    solver = QPSolver()
+
+    with pytest.raises(ValueError, match="3 components but dim is 2"):
+        solver.solve(np.array([1.0, 0.0, 0.0]), [], u_max=1.5, dim=2)

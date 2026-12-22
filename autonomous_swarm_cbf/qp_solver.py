@@ -55,7 +55,7 @@ class QPSolver:
         u_nom: np.ndarray,
         constraints: list[LinearConstraint],
         u_max: float,
-        dim: int = 2,
+        dim: int | None = None,
     ) -> tuple[np.ndarray, float, QPStatus, float]:
         """Solve the CLF-CBF-QP.
 
@@ -63,13 +63,19 @@ class QPSolver:
             u_nom: Desired nominal control vector (d-dim)
             constraints: List of synthesized linear halfspace constraints
             u_max: Maximum actuator command norm
-            dim: Control vector dimensionality (default 2)
+            dim: Control vector dimensionality; defaults to the length of u_nom
 
         Returns:
             Tuple of (u_safe, slack_delta, status, solve_time_ms)
         """
         start_time = time.perf_counter()
         u_nom = np.asarray(u_nom, dtype=np.float64)
+        if u_nom.ndim != 1:
+            raise ValueError(f"u_nom must be a vector, got shape {u_nom.shape}")
+        if dim is None:
+            dim = u_nom.shape[0]
+        elif u_nom.shape[0] != dim:
+            raise ValueError(f"u_nom has {u_nom.shape[0]} components but dim is {dim}")
 
         # A NaN or inf from the upstream controller is not a command anyone asked
         # for, and NaN compares false against every bound, so it would otherwise
