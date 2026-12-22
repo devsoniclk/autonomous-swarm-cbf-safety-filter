@@ -87,3 +87,60 @@ def test_cli_audit_missing_path_exits_nonzero(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "CLEARED" not in out
     assert "Path not found" in out
+
+
+PROVENANCE_HEADER = (
+    '"""Module.\n\nAuthor: Lakshitha Dananjaya (devsoniclk)\n'
+    "Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>\n"
+    '"""\n'
+)
+
+
+def test_audit_skips_virtualenvs_vcs_and_caches(tmp_path):
+    """Third party code in a checkout's virtualenv is not the project's source."""
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "mod.py").write_text(PROVENANCE_HEADER)
+    for rel in (
+        ".venv/lib/site.py",
+        "my-env/lib/site.py",
+        ".git/hooks/hook.py",
+        "pkg/__pycache__/mod.py",
+        "web/node_modules/dep/index.py",
+        ".tox/py/lib.py",
+    ):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x = 1\n")
+    (tmp_path / ".venv" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    (tmp_path / "my-env" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+
+    res = SovereigntyAndSecretAuditor().audit_file_or_directory(str(tmp_path))
+
+    assert res["provenance_violations"] == []
+    assert res["release_veto"] is False
+    assert res["files_scanned"] == 1
+
+
+def test_audit_still_scans_ordinary_subdirectories(tmp_path):
+    (tmp_path / "env_tools").mkdir()
+    (tmp_path / "env_tools" / "keys.py").write_text(
+        PROVENANCE_HEADER + 'api_key = "sk-12345678901234567890123456789012"\n'
+    )
+
+    res = SovereigntyAndSecretAuditor().audit_file_or_directory(str(tmp_path))
+
+    assert res["release_veto"] is True
+    assert res["files_scanned"] == 1
+    assert res["secret_findings"]
+
+
+def test_audit_scans_a_skipped_directory_when_it_is_the_target(tmp_path):
+    venv = tmp_path / ".venv"
+    venv.mkdir()
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    (venv / "site.py").write_text("x = 1\n")
+
+    res = SovereigntyAndSecretAuditor().audit_file_or_directory(str(venv))
+
+    assert res["files_scanned"] == 1
+    assert res["release_veto"] is True

@@ -31,6 +31,24 @@ class SovereigntyAndSecretAuditor:
         "OpenAI API Key": re.compile(r"\bsk-[A-Za-z0-9]{32,}\b"),
     }
 
+    # Directories that hold tooling or third party code rather than the
+    # project's own source. Virtualenvs are recognised by their pyvenv.cfg, so
+    # one is skipped whatever it is called.
+    SKIPPED_DIRS: ClassVar[frozenset[str]] = frozenset(
+        {
+            ".git",
+            ".hg",
+            ".svn",
+            "__pycache__",
+            ".mypy_cache",
+            ".pytest_cache",
+            ".ruff_cache",
+            ".tox",
+            ".nox",
+            "node_modules",
+        }
+    )
+
     COPYLEFT_PATTERNS: ClassVar[list[Pattern]] = [
         re.compile(r"(?i)\bGNU GENERAL PUBLIC LICENSE\b"),
         re.compile(r"(?i)\bGPLv[23]\b"),
@@ -103,7 +121,15 @@ class SovereigntyAndSecretAuditor:
 
         files_to_scan = []
         if os.path.isdir(target_path):
-            for root, _, files in os.walk(target_path):
+            for root, dirs, files in os.walk(target_path):
+                # Prune in place so os.walk never descends into them. Only
+                # subdirectories are pruned: an explicit target is always scanned.
+                dirs[:] = [
+                    d
+                    for d in dirs
+                    if d not in self.SKIPPED_DIRS
+                    and not os.path.isfile(os.path.join(root, d, "pyvenv.cfg"))
+                ]
                 for f in files:
                     if f.endswith((".py", ".md", ".toml", ".yml", ".yaml")):
                         files_to_scan.append(os.path.join(root, f))
