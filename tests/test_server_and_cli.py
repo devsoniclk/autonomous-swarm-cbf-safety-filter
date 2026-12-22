@@ -247,3 +247,129 @@ def test_server_accepts_known_dynamics_names():
         dynamics="double_integrator",
     )
     assert res["dynamics"] == "double_integrator"
+
+
+def _run_session(monkeypatch, requests):
+    import io
+
+    from autonomous_swarm_cbf.server import run_stdio_server
+
+    stdin = io.StringIO("".join(json.dumps(r) + "\n" for r in requests))
+    stdout = io.StringIO()
+    monkeypatch.setattr("sys.stdin", stdin)
+    monkeypatch.setattr("sys.stdout", stdout)
+    run_stdio_server()
+    return [json.loads(line) for line in stdout.getvalue().splitlines()]
+
+
+def test_mcp_client_session(monkeypatch):
+    """The handshake and tool calls an MCP client sends, in the order it sends them."""
+    responses = _run_session(
+        monkeypatch,
+        [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "test-client", "version": "1.0"},
+                },
+            },
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "filter_control_command",
+                    "arguments": {
+                        "agent_id": "a0",
+                        "position": [0.0, 0.0],
+                        "target": [1.0, 0.0],
+                    },
+                },
+            },
+            {"jsonrpc": "2.0", "id": 4, "method": "ping"},
+        ],
+    )
+
+    # The notification gets no reply, so four requests give four responses.
+    assert [r["id"] for r in responses] == [1, 2, 3, 4]
+
+    init = responses[0]["result"]
+    assert init["protocolVersion"] == "2025-06-18"
+    assert "tools" in init["capabilities"]
+    assert init["serverInfo"]["name"]
+
+    tools = {t["name"]: t for t in responses[1]["result"]["tools"]}
+    assert len(tools) == 5
+    schema = tools["filter_control_command"]["inputSchema"]
+    assert schema["type"] == "object"
+    assert set(schema["required"]) == {"agent_id", "position"}
+    assert schema["properties"]["position"]["type"] == "array"
+    assert tools["audit_codebase"]["inputSchema"]["required"] == []
+
+    call = responses[2]["result"]
+    assert call["isError"] is False
+    payload = json.loads(call["content"][0]["text"])
+    assert payload["agent_id"] == "a0"
+    assert len(payload["u_safe"]) == 2
+
+    assert responses[3]["result"] == {}
+
+
+def test_mcp_tools_call_errors(monkeypatch):
+    responses = _run_session(
+        monkeypatch,
+        [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "no_such_tool", "arguments": {}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "filter_control_command", "arguments": {"bogus": 1}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "filter_control_command",
+                    "arguments": {
+                        "agent_id": "a0",
+                        "position": [0.0, 0.0],
+                        "dynamics": "double-integrator",
+                    },
+                },
+            },
+            {"jsonrpc": "2.0", "id": 4, "method": "initialize", "params": {}},
+        ],
+    )
+
+    assert responses[0]["error"]["code"] == -32602
+    assert responses[1]["error"]["code"] == -32602
+    # A tool that runs and fails reports it in the result, as MCP specifies.
+    assert responses[2]["result"]["isError"] is True
+    assert "Unknown dynamics" in responses[2]["result"]["content"][0]["text"]
+    assert responses[3]["result"]["protocolVersion"]
+
+
+def test_notifications_get_no_reply(monkeypatch):
+    responses = _run_session(
+        monkeypatch,
+        [
+            {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 9}},
+            {"jsonrpc": "2.0", "method": "no_such_method"},
+            {"jsonrpc": "2.0", "id": 5, "method": "tools/list"},
+        ],
+    )
+
+    assert [r["id"] for r in responses] == [5]

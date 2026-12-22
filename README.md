@@ -139,7 +139,23 @@ swarm-cbf serve
 
 ### 3.3 FastMCP Tool Execution
 
-The FastMCP stdio server provides 5 tools for autonomous AI agent swarms:
+`swarm-cbf serve` speaks the Model Context Protocol over stdio: it answers
+`initialize`, `ping`, `tools/list` (each tool with its JSON Schema) and
+`tools/call`, and sends no reply to notifications. To use it from an MCP client,
+register the command, for example:
+
+```json
+{
+  "mcpServers": {
+    "swarm-cbf": { "command": "swarm-cbf", "args": ["serve"] }
+  }
+}
+```
+
+Each tool can also be called as a plain JSON-RPC method named after the tool,
+with its arguments as `params`.
+
+The server provides 5 tools for autonomous AI agent swarms:
 - `filter_control_command`: Real-time QP filtering of velocity or acceleration vectors.
 - `evaluate_barrier_functions`: Formal barrier evaluation and clearance metrics.
 - `simulate_antipodal_swap`: Simulation testbench for swarm benchmarks.
