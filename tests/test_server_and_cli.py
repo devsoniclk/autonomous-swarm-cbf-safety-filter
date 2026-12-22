@@ -407,6 +407,38 @@ def test_mcp_tools_call_errors(monkeypatch):
     assert responses[3]["result"]["protocolVersion"]
 
 
+def test_direct_method_with_bad_arguments_is_invalid_params(monkeypatch):
+    """A tool called directly as a method reports wrong arguments as -32602, like tools/call."""
+    responses = _run_session(
+        monkeypatch,
+        [
+            {"jsonrpc": "2.0", "id": 1, "method": "filter_control_command", "params": {"bogus": 1}},
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "verify_forward_invariance",
+                "params": {"agent_i": {}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "filter_control_command",
+                "params": {"agent_id": "a0", "position": [0.0, 0.0], "dynamics": "warp"},
+            },
+        ],
+    )
+
+    assert [r["id"] for r in responses] == [1, 2, 3]
+    assert responses[0]["error"]["code"] == -32602
+    assert "Invalid arguments for filter_control_command" in responses[0]["error"]["message"]
+    assert responses[1]["error"]["code"] == -32602
+    assert "agent_j" in responses[1]["error"]["message"]
+    # Arguments that fit the signature reach the tool, and its own failure stays an
+    # internal error rather than being blamed on the request's shape.
+    assert responses[2]["error"]["code"] == -32603
+    assert "Unknown dynamics" in responses[2]["error"]["message"]
+
+
 def test_notifications_get_no_reply(monkeypatch):
     responses = _run_session(
         monkeypatch,

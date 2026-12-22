@@ -102,6 +102,22 @@ def _error(req_id: Any, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
 
 
+def _check_arguments(
+    req_id: Any, name: str, tool: Any, arguments: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Return an invalid params error if the arguments do not fit the tool's signature.
+
+    Without this a missing or unknown argument surfaced as the TypeError of the
+    call itself and was reported as an internal error, blaming the server for
+    the client's request.
+    """
+    try:
+        inspect.signature(tool).bind(**arguments)
+    except TypeError as e:
+        return _error(req_id, -32602, f"Invalid arguments for {name}: {e}")
+    return None
+
+
 def _input_schema(fn: Any) -> dict[str, Any]:
     """Build a tool's JSON Schema from its signature and type hints."""
     hints = get_type_hints(fn)
@@ -331,10 +347,9 @@ class SwarmCBFMCPServer:
         if not isinstance(arguments, dict):
             return _error(req_id, -32602, "Tool arguments must be an object")
         tool = getattr(self, name)
-        try:
-            inspect.signature(tool).bind(**arguments)
-        except TypeError as e:
-            return _error(req_id, -32602, f"Invalid arguments for {name}: {e}")
+        bad_args = _check_arguments(req_id, name, tool, arguments)
+        if bad_args is not None:
+            return bad_args
 
         # A tool that runs and fails is reported in the result with isError, so
         # the calling model can see the message; protocol errors are kept for
@@ -372,7 +387,11 @@ class SwarmCBFMCPServer:
             return self.call_tool(req_id, params)
         # The tools can also be called directly by name with their arguments as params.
         if method in TOOLS:
-            return _result(req_id, getattr(self, method)(**params))
+            tool = getattr(self, method)
+            bad_args = _check_arguments(req_id, method, tool, params)
+            if bad_args is not None:
+                return bad_args
+            return _result(req_id, tool(**params))
         return _error(req_id, -32601, f"Method {method} not found")
 
 

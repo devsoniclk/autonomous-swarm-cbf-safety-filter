@@ -113,7 +113,7 @@ def test_server_stdio_errors_carry_request_id(monkeypatch):
     responses = [json.loads(x) for x in fake_stdout.getvalue().splitlines()]
 
     assert responses[0]["id"] == 41
-    assert responses[0]["error"]["code"] == -32603
+    assert responses[0]["error"]["code"] == -32602
     assert "id" in responses[1] and responses[1]["id"] is None
     assert responses[1]["error"]["code"] == -32700
     assert responses[2]["id"] == 42
