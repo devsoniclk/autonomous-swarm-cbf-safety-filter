@@ -419,3 +419,25 @@ def test_cli_benchmark_rejects_unknown_dynamics(monkeypatch, capsys):
 
     assert exc.value.code == 2
     assert "invalid choice" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "flag,value",
+    [
+        ("--agents", "-1"),
+        ("--agents", "0"),
+        ("--obstacles", "-2"),
+        ("--t-max", "0"),
+        ("--t-max", "-1"),
+        ("--t-max", "inf"),
+    ],
+)
+def test_cli_benchmark_rejects_impossible_sizes(monkeypatch, capsys, flag, value):
+    from autonomous_swarm_cbf import cli
+
+    monkeypatch.setattr("sys.argv", ["swarm-cbf", "run-benchmark", flag, value])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+    assert flag in capsys.readouterr().err
