@@ -61,6 +61,15 @@ def _check_swap_sizes(n_agents: int, n_obstacles: int, t_max: float) -> None:
         raise ValueError(f"t_max must be a finite number of seconds above 0, got {t_max!r}")
 
 
+def _required_position(state: dict[str, Any], kind: str) -> Any:
+    """Return a neighbor or obstacle's position, refusing one that has none."""
+    if "position" not in state:
+        if "id" in state:
+            raise ValueError(f"{kind} {state['id']!r} has no position")
+        raise ValueError(f"every {kind} needs a position")
+    return state["position"]
+
+
 # Model Context Protocol revisions whose handshake and tool calls this server
 # follows. A client asking for one of them gets it back; otherwise the latest.
 SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
@@ -153,9 +162,11 @@ class SwarmCBFMCPServer:
             target=target,
         )
 
+        # A neighbor or obstacle sent without a position used to be placed at the
+        # origin, so the filter steered around something that was never there.
         nbr_objs = []
         for n in neighbors or []:
-            nbr_pos = n.get("position", [0.0] * len(position))
+            nbr_pos = _required_position(n, "neighbor")
             nbr_objs.append(
                 AgentState(
                     id=n.get("id", "nbr"),
@@ -169,7 +180,7 @@ class SwarmCBFMCPServer:
 
         obs_objs = []
         for o in obstacles or []:
-            obs_pos = o.get("position", [0.0] * len(position))
+            obs_pos = _required_position(o, "obstacle")
             obs_objs.append(
                 Obstacle(
                     id=o.get("id", "obs"),

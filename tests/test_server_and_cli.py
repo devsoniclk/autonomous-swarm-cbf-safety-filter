@@ -48,6 +48,23 @@ def test_mcp_filter_control_command():
     assert res["status"] in ["optimal", "feasible_relaxed"]
 
 
+@pytest.mark.parametrize(
+    ("states", "message"),
+    [
+        ({"neighbors": [{"id": "b"}]}, "neighbor 'b' has no position"),
+        ({"obstacles": [{"id": "o", "radius": 0.3}]}, "obstacle 'o' has no position"),
+        ({"neighbors": [{"velocity": [0.0, 0.0]}]}, "every neighbor needs a position"),
+    ],
+)
+def test_filter_control_command_requires_positions(states, message):
+    # Without a position the state used to be placed at the origin, 0.6 m from
+    # this agent, and the filter slowed it down for a neighbor that was not there.
+    server = SwarmCBFMCPServer()
+
+    with pytest.raises(ValueError, match=message):
+        server.filter_control_command("a", [0.6, 0.0], u_nominal=[-1.0, 0.0], **states)
+
+
 def test_mcp_evaluate_barrier_functions():
     server = SwarmCBFMCPServer()
     req = {
