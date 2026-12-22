@@ -71,6 +71,16 @@ class QPSolver:
         start_time = time.perf_counter()
         u_nom = np.asarray(u_nom, dtype=np.float64)
 
+        # A NaN or inf from the upstream controller is not a command anyone asked
+        # for, and NaN compares false against every bound, so it would otherwise
+        # pass the feasibility check below and be returned as optimal. Brake instead.
+        if not np.all(np.isfinite(u_nom)):
+            u_opt, slack_opt, status = self._solve_emergency_fallback(
+                np.zeros(dim, dtype=np.float64), constraints, u_max, dim
+            )
+            solve_time_ms = (time.perf_counter() - start_time) * 1000.0
+            return u_opt, slack_opt, status, solve_time_ms
+
         # First, check if unconstrained u_nom satisfies all constraints and saturation
         if self._is_feasible(u_nom, 0.0, constraints, u_max):
             solve_time_ms = (time.perf_counter() - start_time) * 1000.0
@@ -100,8 +110,14 @@ class QPSolver:
         constraints: list[LinearConstraint],
         u_max: float,
     ) -> bool:
-        """Check if (u, delta) satisfies all constraints within tolerance."""
-        if np.linalg.norm(u) > u_max + 1e-5:
+        """Check if (u, delta) satisfies all constraints within tolerance.
+
+        Every test is written so that a NaN anywhere (in u, delta or a constraint
+        built from a NaN state) fails it, since NaN compares false both ways.
+        """
+        if not np.all(np.isfinite(u)) or not np.isfinite(delta):
+            return False
+        if not np.linalg.norm(u) <= u_max + 1e-5:
             return False
         if delta < -1e-5:
             return False
@@ -111,7 +127,7 @@ class QPSolver:
             lhs = float(np.dot(a, u))
             if not c.is_hard:
                 lhs -= delta
-            if lhs > c.b + 1e-5:
+            if not lhs <= c.b + 1e-5:
                 return False
         return True
 

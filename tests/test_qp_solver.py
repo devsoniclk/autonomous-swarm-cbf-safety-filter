@@ -156,3 +156,43 @@ def test_emergency_stop_reports_clf_slack():
     assert np.allclose(u_fb, 0.0)
     assert slack_fb == pytest.approx(2.0)
     assert status_fb == QPStatus.FEASIBLE_RELAXED
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_non_finite_nominal_is_never_returned_as_safe(bad):
+    """A NaN or inf from an upstream controller must not come back as an optimal command."""
+    solver = QPSolver()
+    constraints = [LinearConstraint(a=[-1.0, 0.0], b=-0.5, is_hard=True)]
+
+    u_opt, slack, status, _ = solver.solve(np.array([bad, 0.0]), constraints, u_max=1.5)
+
+    assert np.all(np.isfinite(u_opt))
+    assert np.isfinite(slack)
+    assert status != QPStatus.OPTIMAL
+    assert all(c.evaluate(u_opt) <= 1e-6 for c in constraints)
+    assert np.linalg.norm(u_opt) <= 1.5 + 1e-6
+
+
+def test_non_finite_constraint_is_reported_infeasible():
+    """A barrier computed from a NaN state cannot be checked, so nothing satisfies it."""
+    solver = QPSolver()
+    constraints = [LinearConstraint(a=[np.nan, 0.0], b=0.0, is_hard=True)]
+
+    u_opt, _slack, status, _ = solver.solve(np.array([0.5, 0.0]), constraints, u_max=1.5)
+
+    assert np.all(np.isfinite(u_opt))
+    assert status == QPStatus.INFEASIBLE
+
+
+def test_filter_agent_stops_on_non_finite_nominal():
+    from autonomous_swarm_cbf.safety_filter import SwarmSafetyFilter
+    from autonomous_swarm_cbf.types import AgentState
+
+    safety_filter = SwarmSafetyFilter()
+    ego = AgentState(id="ego", position=[0.0, 0.0], target=[1.0, 0.0])
+    nbr = AgentState(id="nbr", position=[0.5, 0.0])
+
+    res = safety_filter.filter_agent(ego, [nbr], [], u_nominal=np.array([np.inf, 0.0]))
+
+    assert np.all(np.isfinite(res.u_safe_array()))
+    assert res.status != QPStatus.OPTIMAL
