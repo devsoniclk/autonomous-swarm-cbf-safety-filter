@@ -226,6 +226,17 @@ class SwarmSafetyFilter:
     ) -> tuple[bool, float]:
         """Formally test Nagumo set invariance condition dot(h) + alpha * h >= 0."""
         check_same_dimension(agent_i, [agent_j])
+        dim = len(agent_i.position)
+        # A one component command would broadcast across every axis, and a NaN
+        # makes the residual NaN, which no JSON parser accepts. Neither is a
+        # command whose safety can be checked.
+        u_i = np.asarray(u_i, dtype=np.float64)
+        u_j = np.asarray(u_j, dtype=np.float64)
+        for name, u in (("u_i", u_i), ("u_j", u_j)):
+            if u.shape != (dim,):
+                raise ValueError(f"{name} has shape {u.shape} but the agents have {dim} dimensions")
+            if not np.all(np.isfinite(u)):
+                raise ValueError(f"{name} must be finite, got {u.tolist()}")
         pi = agent_i.pos_array()
         pj = agent_j.pos_array()
         diff = pi - pj

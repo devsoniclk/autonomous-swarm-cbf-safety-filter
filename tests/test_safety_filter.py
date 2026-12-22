@@ -145,3 +145,23 @@ def test_nagumo_check_rejects_agents_of_different_dimensions():
 
     with pytest.raises(ValueError, match="neighbor 'b' has 3 position components"):
         safety_filter.verify_nagumo_condition(a, b, np.zeros(2), np.zeros(3))
+
+
+@pytest.mark.parametrize(
+    ("u_i", "u_j", "message"),
+    [
+        # A one component u_j used to be subtracted from both axes of u_i.
+        ([0.0, 0.0], [0.5], r"u_j has shape \(1,\)"),
+        ([1.0, 0.0, 0.0], [0.0, 0.0], r"u_i has shape \(3,\)"),
+        ([[1.0, 0.0]], [0.0, 0.0], r"u_i has shape \(1, 2\)"),
+        ([float("nan"), 0.0], [0.0, 0.0], "u_i must be finite"),
+        ([0.0, 0.0], [0.0, float("inf")], "u_j must be finite"),
+    ],
+)
+def test_nagumo_check_rejects_commands_it_cannot_check(u_i, u_j, message):
+    safety_filter = SwarmSafetyFilter()
+    a = AgentState(id="a", position=[0.0, 0.0])
+    b = AgentState(id="b", position=[1.0, 0.0])
+
+    with pytest.raises(ValueError, match=message):
+        safety_filter.verify_nagumo_condition(a, b, np.asarray(u_i), np.asarray(u_j))
