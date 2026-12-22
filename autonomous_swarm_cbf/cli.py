@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 
 from rich.console import Console
@@ -28,6 +29,27 @@ def _zero_count_cell(count: int, zero_label: str) -> str:
     return f"[bold red]{count}[/bold red]"
 
 
+def _positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {value}")
+    return value
+
+
+def _non_negative_int(text: str) -> int:
+    value = int(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError(f"must not be negative, got {value}")
+    return value
+
+
+def _positive_float(text: str) -> float:
+    value = float(text)
+    if not (value > 0.0 and math.isfinite(value)):
+        raise argparse.ArgumentTypeError(f"must be a finite number above 0, got {text}")
+    return value
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Autonomous Swarm Control Barrier Functions (CBF) & Safety Verification"
@@ -38,15 +60,17 @@ def main():
     bench_parser = subparsers.add_parser(
         "run-benchmark", help="Execute 16-agent antipodal swap benchmark"
     )
-    bench_parser.add_argument("--agents", "-n", type=int, default=16, help="Number of swarm agents")
+    bench_parser.add_argument(
+        "--agents", "-n", type=_positive_int, default=16, help="Number of swarm agents"
+    )
     bench_parser.add_argument(
         "--radius", "-r", type=float, default=4.0, help="Circle radius in meters"
     )
     bench_parser.add_argument(
-        "--obstacles", "-o", type=int, default=4, help="Number of static obstacles"
+        "--obstacles", "-o", type=_non_negative_int, default=4, help="Number of static obstacles"
     )
     bench_parser.add_argument(
-        "--t-max", "-t", type=float, default=10.0, help="Simulation time in seconds"
+        "--t-max", "-t", type=_positive_float, default=10.0, help="Simulation time in seconds"
     )
     bench_parser.add_argument(
         "--dynamics",
