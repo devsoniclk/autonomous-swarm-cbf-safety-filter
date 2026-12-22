@@ -150,7 +150,13 @@ class FilterResult(BaseModel):
 class SwarmMetrics(BaseModel):
     """Swarm benchmark metrics and provable safety indicators."""
 
-    min_inter_agent_distance: float = Field(..., description="Minimum pairwise distance (m)")
+    min_inter_agent_distance: float | None = Field(
+        ...,
+        description=(
+            "Minimum pairwise distance (m); None when no agent pair or agent and"
+            " obstacle was ever measured"
+        ),
+    )
     safe_distance_threshold: float = Field(..., description="Prescribed safe distance Ds (m)")
     physical_collisions: int = Field(default=0, description="Count of pairwise collisions")
     invariance_violations: int = Field(default=0, description="Count of h(x) < 0 occurrences")

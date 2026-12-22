@@ -4,6 +4,8 @@ Author: Lakshitha Dananjaya (devsoniclk)
 Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
 """
 
+import json
+
 import numpy as np
 import pytest
 
@@ -134,3 +136,24 @@ def test_run_simulation_covers_the_whole_horizon(t_max, expected):
 
     assert metrics.total_steps == expected
     assert sim.time == pytest.approx(expected * sim.dt)
+
+
+@pytest.mark.parametrize(
+    "agents,t_max",
+    [
+        ([AgentState(id="a", position=[0.0, 0.0], target=[1.0, 0.0])], 1.0),
+        (
+            [
+                AgentState(id="a", position=[0.0, 0.0], target=[1.0, 0.0]),
+                AgentState(id="b", position=[2.0, 0.0], target=[1.0, 1.0]),
+            ],
+            0.01,
+        ),
+    ],
+)
+def test_min_distance_is_none_when_nothing_was_measured(agents, t_max):
+    """A lone agent, or a horizon under one step, measures no distance; that is not infinity."""
+    metrics = SwarmSimulator(agents).run_simulation(controller="unfiltered", t_max=t_max)
+
+    assert metrics.min_inter_agent_distance is None
+    json.dumps(metrics.model_dump(), allow_nan=False)
