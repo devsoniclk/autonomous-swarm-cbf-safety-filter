@@ -123,3 +123,14 @@ def test_comparative_benchmark_starts_every_controller_from_the_same_scene():
     alone = SwarmSimulator(agents, obstacles).run_simulation(controller="unfiltered", t_max=2.0)
 
     assert bench["unfiltered"].min_inter_agent_distance == alone.min_inter_agent_distance
+
+
+@pytest.mark.parametrize("t_max,expected", [(0.15, 3), (0.3, 6), (0.7, 14), (10.0, 200), (0.12, 2)])
+def test_run_simulation_covers_the_whole_horizon(t_max, expected):
+    """t_max / dt lands just under a whole number for many horizons; that must not drop a step."""
+    sim = SwarmSimulator([AgentState(id="a", position=[0.0, 0.0], target=[1.0, 0.0])])
+
+    metrics = sim.run_simulation(controller="unfiltered", t_max=t_max)
+
+    assert metrics.total_steps == expected
+    assert sim.time == pytest.approx(expected * sim.dt)
