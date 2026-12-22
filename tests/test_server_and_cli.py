@@ -6,6 +6,7 @@ Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
 
 import json
 
+import pytest
 from rich.console import Console
 
 from autonomous_swarm_cbf.server import SwarmCBFMCPServer
@@ -208,3 +209,41 @@ def test_cli_benchmark_labels_zero_counts(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "Zero Collisions" in out
     assert "Zero Violations" in out
+
+
+@pytest.mark.parametrize(
+    "method,params",
+    [
+        (
+            "filter_control_command",
+            {"agent_id": "a0", "position": [0.0, 0.0], "u_nominal": [1.0, 0.0]},
+        ),
+        ("simulate_antipodal_swap", {"n_agents": 2, "n_obstacles": 0, "t_max": 0.1}),
+        (
+            "verify_forward_invariance",
+            {
+                "agent_i": {"id": "a", "position": [0.0, 0.0]},
+                "agent_j": {"id": "b", "position": [1.0, 0.0]},
+                "u_i": [0.0, 0.0],
+                "u_j": [0.0, 0.0],
+            },
+        ),
+    ],
+)
+def test_server_rejects_unknown_dynamics(method, params):
+    """A misspelt dynamics name must not silently fall back to single integrator."""
+    server = SwarmCBFMCPServer()
+    with pytest.raises(ValueError, match="double_integrator"):
+        getattr(server, method)(dynamics="double-integrator", **params)
+
+
+def test_server_accepts_known_dynamics_names():
+    server = SwarmCBFMCPServer()
+    res = server.verify_forward_invariance(
+        agent_i={"id": "a", "position": [0.0, 0.0]},
+        agent_j={"id": "b", "position": [1.0, 0.0]},
+        u_i=[0.0, 0.0],
+        u_j=[0.0, 0.0],
+        dynamics="double_integrator",
+    )
+    assert res["dynamics"] == "double_integrator"

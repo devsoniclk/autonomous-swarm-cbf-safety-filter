@@ -23,6 +23,19 @@ from autonomous_swarm_cbf.types import (
 )
 
 
+def _parse_dynamics(dynamics: str | DynamicsType) -> DynamicsType:
+    """Map a dynamics name to its model, refusing names that are not one.
+
+    Falling back to single integrator on a typo would read an acceleration
+    command as a velocity, so an unknown name is an error.
+    """
+    try:
+        return DynamicsType(dynamics)
+    except ValueError:
+        valid = ", ".join(d.value for d in DynamicsType)
+        raise ValueError(f"Unknown dynamics {dynamics!r}; expected one of: {valid}") from None
+
+
 class SwarmCBFMCPServer:
     """FastMCP Server providing formal swarm safety filter tools to autonomous agents."""
 
@@ -30,6 +43,11 @@ class SwarmCBFMCPServer:
         self.single_filter = SwarmSafetyFilter(dynamics=DynamicsType.SINGLE_INTEGRATOR)
         self.double_filter = SwarmSafetyFilter(dynamics=DynamicsType.DOUBLE_INTEGRATOR)
         self.auditor = SovereigntyAndSecretAuditor()
+
+    def _engine(self, dynamics: DynamicsType) -> SwarmSafetyFilter:
+        if dynamics == DynamicsType.DOUBLE_INTEGRATOR:
+            return self.double_filter
+        return self.single_filter
 
     def filter_control_command(
         self,
@@ -46,6 +64,7 @@ class SwarmCBFMCPServer:
         radius: float = 0.15,
     ) -> dict[str, Any]:
         """Filter a control command through decentralized reciprocal Control Barrier Functions."""
+        dyn_type = _parse_dynamics(dynamics)
         vel = velocity or [0.0] * len(position)
         ego = AgentState(
             id=agent_id,
@@ -84,7 +103,7 @@ class SwarmCBFMCPServer:
                 )
             )
 
-        engine = self.double_filter if dynamics == "double_integrator" else self.single_filter
+        engine = self._engine(dyn_type)
         u_nom_arr = np.asarray(u_nominal, dtype=np.float64) if u_nominal is not None else None
 
         res = engine.filter_agent(ego, nbr_objs, obs_objs, u_nominal=u_nom_arr)
@@ -156,11 +175,7 @@ class SwarmCBFMCPServer:
         compare_all: bool = True,
     ) -> dict[str, Any]:
         """Run benchmark simulation of antipodal circular swap with formal verification."""
-        dyn_type = (
-            DynamicsType.DOUBLE_INTEGRATOR
-            if dynamics == "double_integrator"
-            else DynamicsType.SINGLE_INTEGRATOR
-        )
+        dyn_type = _parse_dynamics(dynamics)
         sim = SwarmSimulator.create_antipodal_circle_scenario(
             n_agents=n_agents,
             radius=radius,
@@ -184,9 +199,9 @@ class SwarmCBFMCPServer:
         dynamics: str = "single_integrator",
     ) -> dict[str, Any]:
         """Formally test Nagumo forward invariance condition dot(h) + alpha * h >= 0."""
+        engine = self._engine(_parse_dynamics(dynamics))
         ego = AgentState(**agent_i)
         other = AgentState(**agent_j)
-        engine = self.double_filter if dynamics == "double_integrator" else self.single_filter
 
         satisfied, residual = engine.verify_nagumo_condition(
             ego, other, np.asarray(u_i), np.asarray(u_j)
