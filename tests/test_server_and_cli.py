@@ -98,6 +98,23 @@ def test_mcp_verify_forward_invariance():
     assert "h_ij" in res
 
 
+def test_verify_forward_invariance_reports_mismatched_commands_plainly():
+    server = SwarmCBFMCPServer()
+    arguments = {
+        "agent_i": {"id": "a0", "position": [-0.5, 0.0]},
+        "agent_j": {"id": "a1", "position": [0.5, 0.0]},
+        "u_i": [-0.2, 0.5],
+        "u_j": [0.2, -0.5, 0.0],
+    }
+
+    resp = server.call_tool(9, {"name": "verify_forward_invariance", "arguments": arguments})
+
+    assert resp["result"]["isError"] is True
+    assert resp["result"]["content"][0]["text"] == (
+        "u_j has shape (3,) but the agents have 2 dimensions"
+    )
+
+
 def test_mcp_invalid_method():
     server = SwarmCBFMCPServer()
     req = {"jsonrpc": "2.0", "id": 99, "method": "unknown_tool"}
