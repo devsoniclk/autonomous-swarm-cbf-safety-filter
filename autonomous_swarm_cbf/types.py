@@ -6,6 +6,7 @@ Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from enum import Enum
 from typing import Any
 
@@ -126,6 +127,23 @@ class Obstacle(BaseModel):
 
     def vel_array(self) -> np.ndarray:
         return np.asarray(self.velocity, dtype=np.float64)
+
+
+def check_same_dimension(agent: AgentState, others: Iterable[AgentState | Obstacle]) -> None:
+    """Raise if a neighbor or obstacle has a different number of position components.
+
+    numpy broadcasts a one component position against the agent's, so a neighbor
+    at [0.3] would be treated as sitting at [0.3, 0.3], and any other mismatch
+    fails deep inside the barrier maths with a shape error that names nobody.
+    """
+    dim = len(agent.position)
+    for other in others:
+        if len(other.position) != dim:
+            kind = "obstacle" if isinstance(other, Obstacle) else "neighbor"
+            raise ValueError(
+                f"{kind} {other.id!r} has {len(other.position)} position components"
+                f" but agent {agent.id!r} has {dim}"
+            )
 
 
 class FilterResult(BaseModel):

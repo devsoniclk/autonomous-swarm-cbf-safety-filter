@@ -68,6 +68,17 @@ def test_mcp_evaluate_barrier_functions():
     assert len(res["obstacle_barriers"]) == 1
 
 
+def test_evaluate_barrier_functions_rejects_states_of_another_dimension():
+    server = SwarmCBFMCPServer()
+    agent = {"id": "a0", "position": [0.0, 0.0]}
+
+    # A one component neighbor used to be scored as if it sat at [0.2, 0.2].
+    with pytest.raises(ValueError, match="neighbor 'a1' has 1 position components"):
+        server.evaluate_barrier_functions(agent, [{"id": "a1", "position": [0.2]}])
+    with pytest.raises(ValueError, match="obstacle 'o1' has 3 position components"):
+        server.evaluate_barrier_functions(agent, [], [{"id": "o1", "position": [1.0, 0.0, 0.0]}])
+
+
 def test_mcp_verify_forward_invariance():
     server = SwarmCBFMCPServer()
     req = {

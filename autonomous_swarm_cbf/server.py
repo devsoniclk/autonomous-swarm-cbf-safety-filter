@@ -25,6 +25,7 @@ from autonomous_swarm_cbf.types import (
     AgentState,
     DynamicsType,
     Obstacle,
+    check_same_dimension,
 )
 
 
@@ -195,6 +196,7 @@ class SwarmCBFMCPServer:
         ego = AgentState(**agent)
         nbr_objs = [AgentState(**n) for n in neighbors]
         obs_objs = [Obstacle(**o) for o in (obstacles or [])]
+        check_same_dimension(ego, [*nbr_objs, *obs_objs])
 
         rcbf = self.single_filter.rcbf
         obs_cbf = self.single_filter.obstacle_cbf
