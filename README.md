@@ -225,9 +225,9 @@ Agents that accelerate across open space enter sensing range already closing
 faster than the barrier allows, and the HOCBF constraint then does not stop
 them. Measured with the `simulate_antipodal_swap` tool
 (`dynamics="double_integrator"`, `compare_all=False`): 2 agents on an
-$8\text{ m}$ circle with no obstacles reach $6.9\text{ m/s}$ each and collide
-(minimum distance $0.13\text{ m}$), and the 16 agent, 4 obstacle benchmark
-records 190 collisions.
+$8\text{ m}$ circle with no obstacles reach $5.5\text{ m/s}$ each and collide
+(minimum distance $0.12\text{ m}$), and the 16 agent, 4 obstacle benchmark
+records 82 collisions and 385 invariance violations.
 
 ---
 
