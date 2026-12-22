@@ -142,5 +142,43 @@ def test_audit_scans_a_skipped_directory_when_it_is_the_target(tmp_path):
 
     res = SovereigntyAndSecretAuditor().audit_file_or_directory(str(venv))
 
-    assert res["files_scanned"] == 1
+    # site.py and pyvenv.cfg
+    assert res["files_scanned"] == 2
     assert res["release_veto"] is True
+
+
+@pytest.mark.parametrize("name", [".env", "config.json", "settings.ini", "id_rsa", "deploy.sh"])
+def test_audit_finds_secrets_in_any_text_file(tmp_path, name):
+    """Secrets live in .env, .json and key files as often as in source."""
+    (tmp_path / name).write_text('token = "ghp_' + "a" * 36 + '"\n')
+
+    res = SovereigntyAndSecretAuditor().audit_file_or_directory(str(tmp_path))
+
+    assert res["release_veto"] is True
+    assert res["secret_findings"]
+    assert res["secret_findings"][0]["file"].endswith(name)
+    # Provenance is still only required of Python source.
+    assert res["provenance_violations"] == []
+
+
+def test_audit_skips_binary_files_in_a_directory(tmp_path):
+    (tmp_path / "mod.py").write_text(PROVENANCE_HEADER)
+    (tmp_path / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+
+    res = SovereigntyAndSecretAuditor().audit_file_or_directory(str(tmp_path))
+
+    assert res["files_scanned"] == 1
+    assert res["release_veto"] is False
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_audit_skips_named_pipes_and_dangling_links(tmp_path):
+    """Opening a FIFO would block the audit, and a dangling link cannot be opened at all."""
+    (tmp_path / "mod.py").write_text(PROVENANCE_HEADER)
+    os.mkfifo(tmp_path / "pipe")
+    os.symlink(tmp_path / "missing.py", tmp_path / "dangling.py")
+
+    res = SovereigntyAndSecretAuditor().audit_file_or_directory(str(tmp_path))
+
+    assert res["files_scanned"] == 1
+    assert res["release_veto"] is False

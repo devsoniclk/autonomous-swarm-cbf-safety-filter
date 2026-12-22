@@ -120,7 +120,8 @@ class SovereigntyAndSecretAuditor:
         }
 
         files_to_scan = []
-        if os.path.isdir(target_path):
+        walked = os.path.isdir(target_path)
+        if walked:
             for root, dirs, files in os.walk(target_path):
                 # Prune in place so os.walk never descends into them. Only
                 # subdirectories are pruned: an explicit target is always scanned.
@@ -130,16 +131,26 @@ class SovereigntyAndSecretAuditor:
                     if d not in self.SKIPPED_DIRS
                     and not os.path.isfile(os.path.join(root, d, "pyvenv.cfg"))
                 ]
+                # Secrets leak into .env, .json, .ini, key files and files with
+                # no extension at all, so every regular file is a candidate.
+                # Pipes and sockets are left alone, since opening one can block.
                 for f in files:
-                    if f.endswith((".py", ".md", ".toml", ".yml", ".yaml")):
-                        files_to_scan.append(os.path.join(root, f))
+                    fp = os.path.join(root, f)
+                    if os.path.isfile(fp):
+                        files_to_scan.append(fp)
         else:
             files_to_scan.append(target_path)
 
         for fp in files_to_scan:
+            with open(fp, "rb") as f:
+                head = f.read(8192)
+                # A NUL byte near the start marks a binary file (an image, a
+                # compiled module, a coverage database), which no pattern applies
+                # to. A file named explicitly as the target is always read.
+                if walked and b"\0" in head:
+                    continue
+                content = (head + f.read()).decode("utf-8", errors="ignore")
             results["files_scanned"] += 1
-            with open(fp, "r", encoding="utf-8", errors="ignore") as f:
-                content = f.read()
 
             sec = self.audit_secrets(content)
             if sec:
