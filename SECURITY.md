@@ -23,11 +23,12 @@ how the code behaves:
 - **Provenance**: the author/org markers and the trailer the audit requires, in
   every `.py` file it reads.
 
-When the path is a directory, only `.py`, `.md`, `.toml`, `.yml` and `.yaml`
-files are read, so a secret in a `.env` or `.json` file is not found. Version
+When the path is a directory, every regular text file is searched for secrets,
+whatever its extension, including `.env`, `.json` and key files. Binary files
+(any file with a NUL byte in its first 8 KiB) are skipped, as are version
 control, cache and `node_modules` directories and virtualenvs (any directory
-holding a `pyvenv.cfg`) are skipped. A path that is a single file is read
-whatever its extension.
+holding a `pyvenv.cfg`). A path that is a single file is read whatever it
+holds.
 
 The command does **not** check licences. `SovereigntyAndSecretAuditor.audit_license`
 can classify a licence text as permissive or copyleft, but the audit never calls
