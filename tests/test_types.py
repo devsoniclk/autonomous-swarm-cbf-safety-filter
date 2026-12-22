@@ -127,3 +127,56 @@ def test_server_filters_3d_double_integrator_without_velocities():
         dynamics="double_integrator",
     )
     assert len(res["u_safe"]) == 3
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"position": [float("nan"), 0.0]},
+        {"position": [0.0, 0.0], "velocity": [float("inf"), 0.0]},
+        {"position": [0.0, 0.0], "target": [float("nan"), 1.0]},
+        {"position": [0.0, 0.0], "radius": float("nan")},
+        {"position": [0.0, 0.0], "max_speed": float("inf")},
+    ],
+)
+def test_agent_state_rejects_non_finite_values(fields):
+    with pytest.raises(ValueError, match="finite"):
+        AgentState(id="a", **fields)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"position": [0.0, 0.0], "velocity": [0.0, 0.0, 0.0]},
+        {"position": [0.0, 0.0], "target": [1.0, 0.0, 0.0]},
+        {"position": []},
+    ],
+)
+def test_agent_state_rejects_mismatched_dimensions(fields):
+    with pytest.raises(ValueError):
+        AgentState(id="a", **fields)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"radius": -0.1}, {"max_speed": 0.0}, {"max_speed": -1.0}, {"max_accel": 0.0}],
+)
+def test_agent_state_rejects_impossible_limits(fields):
+    with pytest.raises(ValueError):
+        AgentState(id="a", position=[0.0, 0.0], **fields)
+
+
+def test_obstacle_rejects_non_finite_and_mismatched_values():
+    with pytest.raises(ValueError, match="finite"):
+        Obstacle(id="o", position=[0.0, float("nan")])
+    with pytest.raises(ValueError):
+        Obstacle(id="o", position=[0.0, 0.0], velocity=[1.0])
+    with pytest.raises(ValueError):
+        Obstacle(id="o", position=[0.0, 0.0], radius=-0.25)
+
+
+def test_valid_states_still_build():
+    agent = AgentState(id="a", position=[0.0, 0.0, 1.0], target=[1.0, 2.0, 3.0], radius=0.0)
+    obs = Obstacle(id="o", position=[1.0, 1.0, 1.0], velocity=[0.0, 0.0, -1.0])
+    assert agent.vel_array().shape == (3,)
+    assert obs.vel_array().shape == (3,)

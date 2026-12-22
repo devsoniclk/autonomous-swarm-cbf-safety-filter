@@ -48,20 +48,35 @@ class LinearConstraint(BaseModel):
         return float(np.dot(self.a, u) - self.b)
 
 
+def _check_dimensions(model: BaseModel, fields: tuple[str, ...]) -> None:
+    """Raise if any of the given vector fields differs in length from the position."""
+    dim = len(model.position)
+    for name in fields:
+        value = getattr(model, name)
+        if value is not None and len(value) != dim:
+            raise ValueError(f"{name} has {len(value)} components but position has {dim}")
+
+
 class AgentState(BaseModel):
     """Physical state of an autonomous agent."""
 
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    # NaN compares false against every barrier bound, so a NaN state would build
+    # constraints that nothing can violate. Reject non-finite numbers up front.
+    model_config = ConfigDict(arbitrary_types_allowed=True, allow_inf_nan=False)
 
     id: str = Field(..., description="Unique agent identifier")
-    position: list[float] = Field(..., description="Cartesian position [x, y] or [x, y, z]")
+    position: list[float] = Field(
+        ..., min_length=1, description="Cartesian position [x, y] or [x, y, z]"
+    )
     velocity: list[float] = Field(
         default_factory=lambda: [0.0, 0.0],
         description="Velocity vector [vx, vy] or [vx, vy, vz]",
     )
-    radius: float = Field(default=0.15, description="Physical collision radius (m)")
-    max_speed: float = Field(default=1.5, description="Maximum velocity magnitude (m/s)")
-    max_accel: float = Field(default=3.0, description="Maximum acceleration magnitude (m/s^2)")
+    radius: float = Field(default=0.15, ge=0.0, description="Physical collision radius (m)")
+    max_speed: float = Field(default=1.5, gt=0.0, description="Maximum velocity magnitude (m/s)")
+    max_accel: float = Field(
+        default=3.0, gt=0.0, description="Maximum acceleration magnitude (m/s^2)"
+    )
     target: list[float] | None = Field(default=None, description="Goal target position")
 
     @model_validator(mode="after")
@@ -70,6 +85,7 @@ class AgentState(BaseModel):
         # velocity would otherwise break the double integrator barriers.
         if "velocity" not in self.model_fields_set:
             self.velocity = [0.0] * len(self.position)
+        _check_dimensions(self, ("velocity", "target"))
         return self
 
     def pos_array(self) -> np.ndarray:
@@ -87,11 +103,11 @@ class AgentState(BaseModel):
 class Obstacle(BaseModel):
     """Static or dynamic environmental obstacle."""
 
-    model_config = ConfigDict(arbitrary_types_allowed=True)
+    model_config = ConfigDict(arbitrary_types_allowed=True, allow_inf_nan=False)
 
     id: str = Field(..., description="Unique obstacle identifier")
-    position: list[float] = Field(..., description="Cartesian center position [x, y]")
-    radius: float = Field(default=0.25, description="Obstacle radius (m)")
+    position: list[float] = Field(..., min_length=1, description="Cartesian center position [x, y]")
+    radius: float = Field(default=0.25, ge=0.0, description="Obstacle radius (m)")
     velocity: list[float] = Field(
         default_factory=lambda: [0.0, 0.0],
         description="Velocity vector [vx, vy] for dynamic obstacles",
@@ -102,6 +118,7 @@ class Obstacle(BaseModel):
     def _default_velocity_matches_position(self) -> Obstacle:
         if "velocity" not in self.model_fields_set:
             self.velocity = [0.0] * len(self.position)
+        _check_dimensions(self, ("velocity",))
         return self
 
     def pos_array(self) -> np.ndarray:
