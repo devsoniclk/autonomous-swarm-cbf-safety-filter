@@ -470,3 +470,57 @@ def test_cli_benchmark_table_of_a_lone_agent_says_n_a(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "n/a" in out
     assert "inf m" not in out
+
+
+@pytest.mark.parametrize(
+    "arguments,name",
+    [
+        ({"n_agents": 0}, "n_agents"),
+        ({"n_agents": -3}, "n_agents"),
+        ({"n_agents": 2.5}, "n_agents"),
+        ({"n_obstacles": -2}, "n_obstacles"),
+        ({"t_max": 0}, "t_max"),
+        ({"t_max": -1.0}, "t_max"),
+        ({"t_max": 0.01}, "t_max"),
+        ({"t_max": 1e400}, "t_max"),
+    ],
+)
+def test_simulate_antipodal_swap_rejects_impossible_sizes(monkeypatch, arguments, name):
+    """A run that simulates nothing must not come back as zero collisions and full invariance."""
+    responses = _run_session(
+        monkeypatch,
+        [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "simulate_antipodal_swap",
+                    "arguments": {"compare_all": False, "t_max": 0.2, **arguments},
+                },
+            }
+        ],
+    )
+
+    result = responses[0]["result"]
+    assert result["isError"] is True
+    assert result["content"][0]["text"].startswith(name)
+
+
+def test_simulate_antipodal_swap_accepts_a_single_step():
+    res = SwarmCBFMCPServer().simulate_antipodal_swap(
+        n_agents=2, n_obstacles=0, t_max=0.05, compare_all=False
+    )
+
+    assert res["clf_cbf_qp"]["total_steps"] == 1
+
+
+def test_cli_benchmark_rejects_a_horizon_under_one_step(monkeypatch, capsys):
+    from autonomous_swarm_cbf.cli import main
+
+    monkeypatch.setattr("sys.argv", ["swarm-cbf", "run-benchmark", "--t-max", "0.01"])
+    with pytest.raises(SystemExit) as exc:
+        main()
+
+    assert exc.value.code == 2
+    assert "at least one 0.05 s step" in capsys.readouterr().err

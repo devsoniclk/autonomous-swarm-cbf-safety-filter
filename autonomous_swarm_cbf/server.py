@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import inspect
 import json
+import math
+import numbers
 import sys
 from typing import Any, get_type_hints
 
@@ -37,6 +39,25 @@ def _parse_dynamics(dynamics: str | DynamicsType) -> DynamicsType:
     except ValueError:
         valid = ", ".join(d.value for d in DynamicsType)
         raise ValueError(f"Unknown dynamics {dynamics!r}; expected one of: {valid}") from None
+
+
+def _check_swap_sizes(n_agents: int, n_obstacles: int, t_max: float) -> None:
+    """Refuse benchmark sizes that cannot describe a real run.
+
+    Without this a negative obstacle count ran with no obstacles, and no agents
+    or a zero horizon ran nothing and still reported zero collisions and a
+    forward invariance rate of 1.0, which reads as a verified result.
+    """
+    if isinstance(n_agents, bool) or not isinstance(n_agents, numbers.Integral) or n_agents < 1:
+        raise ValueError(f"n_agents must be a whole number of at least 1, got {n_agents!r}")
+    if (
+        isinstance(n_obstacles, bool)
+        or not isinstance(n_obstacles, numbers.Integral)
+        or n_obstacles < 0
+    ):
+        raise ValueError(f"n_obstacles must be a whole number of at least 0, got {n_obstacles!r}")
+    if not (isinstance(t_max, numbers.Real) and math.isfinite(t_max) and t_max > 0.0):
+        raise ValueError(f"t_max must be a finite number of seconds above 0, got {t_max!r}")
 
 
 # Model Context Protocol revisions whose handshake and tool calls this server
@@ -231,12 +252,15 @@ class SwarmCBFMCPServer:
     ) -> dict[str, Any]:
         """Run benchmark simulation of antipodal circular swap with formal verification."""
         dyn_type = _parse_dynamics(dynamics)
+        _check_swap_sizes(n_agents, n_obstacles, t_max)
         sim = SwarmSimulator.create_antipodal_circle_scenario(
             n_agents=n_agents,
             radius=radius,
             n_obstacles=n_obstacles,
             dynamics=dyn_type,
         )
+        if t_max / sim.dt + 1e-9 < 1.0:
+            raise ValueError(f"t_max must cover at least one {sim.dt} s step, got {t_max!r}")
 
         if compare_all:
             bench_results = sim.run_comparative_benchmark(t_max=t_max)
