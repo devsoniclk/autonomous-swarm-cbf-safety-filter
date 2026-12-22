@@ -287,8 +287,14 @@ class SwarmSimulator:
             float(satisfied_evaluations / total_evaluations) if total_evaluations > 0 else 1.0
         )
 
+        # A lone agent with no obstacles, or a horizon shorter than one step,
+        # measures no distance at all. Report that as None: infinity is not a
+        # distance, and json.dumps would write it as Infinity, which strict JSON
+        # parsers (and so most MCP clients) reject.
         return SwarmMetrics(
-            min_inter_agent_distance=round(float(min_inter_dist), 4),
+            min_inter_agent_distance=round(float(min_inter_dist), 4)
+            if np.isfinite(min_inter_dist)
+            else None,
             safe_distance_threshold=round(float(ds_threshold), 4),
             physical_collisions=physical_collisions,
             invariance_violations=invariance_violations,

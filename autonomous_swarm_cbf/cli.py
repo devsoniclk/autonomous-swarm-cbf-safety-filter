@@ -29,6 +29,13 @@ def _zero_count_cell(count: int, zero_label: str) -> str:
     return f"[bold red]{count}[/bold red]"
 
 
+def _distance_cell(distance: float | None) -> str:
+    """Render a minimum distance, which is None when nothing was measured."""
+    if distance is None:
+        return "n/a"
+    return f"{distance:.4f} m"
+
+
 def _positive_int(text: str) -> int:
     value = int(text)
     if value < 1:
@@ -175,9 +182,9 @@ def main():
 
             table.add_row(
                 "Min Inter-Agent Distance (m)",
-                f"{unf.get('min_inter_agent_distance', 0.0):.4f} m",
-                f"{apf.get('min_inter_agent_distance', 0.0):.4f} m",
-                f"[bold]{cbf.get('min_inter_agent_distance', 0.0):.4f} m[/bold]",
+                _distance_cell(unf.get("min_inter_agent_distance")),
+                _distance_cell(apf.get("min_inter_agent_distance")),
+                f"[bold]{_distance_cell(cbf.get('min_inter_agent_distance'))}[/bold]",
             )
             table.add_row(
                 "Physical Collisions",

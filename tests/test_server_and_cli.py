@@ -441,3 +441,32 @@ def test_cli_benchmark_rejects_impossible_sizes(monkeypatch, capsys, flag, value
 
     assert exc.value.code == 2
     assert flag in capsys.readouterr().err
+
+
+def test_cli_benchmark_of_a_lone_agent_prints_strict_json(monkeypatch, capsys):
+    from autonomous_swarm_cbf.cli import main
+
+    monkeypatch.setattr(
+        "sys.argv",
+        ["swarm-cbf", "run-benchmark", "-n", "1", "-o", "0", "-t", "0.2", "--json"],
+    )
+    main()
+
+    def reject(constant):
+        raise ValueError(f"non strict JSON constant {constant}")
+
+    data = json.loads(capsys.readouterr().out, parse_constant=reject)
+    assert all(m["min_inter_agent_distance"] is None for m in data.values())
+
+
+def test_cli_benchmark_table_of_a_lone_agent_says_n_a(monkeypatch, capsys):
+    from autonomous_swarm_cbf.cli import main
+
+    monkeypatch.setattr(
+        "sys.argv", ["swarm-cbf", "run-benchmark", "-n", "1", "-o", "0", "-t", "0.2"]
+    )
+    main()
+
+    out = capsys.readouterr().out
+    assert "n/a" in out
+    assert "inf m" not in out
