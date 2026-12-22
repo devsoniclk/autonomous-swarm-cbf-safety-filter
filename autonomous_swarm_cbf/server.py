@@ -7,12 +7,15 @@ Co-authored-by: OpenBot <335604065+openbotgit[bot]@users.noreply.github.com>
 
 from __future__ import annotations
 
+import inspect
 import json
 import sys
-from typing import Any
+from typing import Any, get_type_hints
 
 import numpy as np
+from pydantic import TypeAdapter
 
+from autonomous_swarm_cbf import __version__
 from autonomous_swarm_cbf.audit import SovereigntyAndSecretAuditor
 from autonomous_swarm_cbf.safety_filter import SwarmSafetyFilter
 from autonomous_swarm_cbf.simulator import SwarmSimulator
@@ -34,6 +37,58 @@ def _parse_dynamics(dynamics: str | DynamicsType) -> DynamicsType:
     except ValueError:
         valid = ", ".join(d.value for d in DynamicsType)
         raise ValueError(f"Unknown dynamics {dynamics!r}; expected one of: {valid}") from None
+
+
+# Model Context Protocol revisions whose handshake and tool calls this server
+# follows. A client asking for one of them gets it back; otherwise the latest.
+SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18")
+PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[-1]
+
+TOOLS = {
+    "filter_control_command": (
+        "Filter single or multi-agent control through decentralized CLF-CBF-QP"
+    ),
+    "evaluate_barrier_functions": (
+        "Compute pairwise rCBF and obstacle barrier metrics and clearances"
+    ),
+    "simulate_antipodal_swap": (
+        "Run 16-agent antipodal circular swap benchmark with formal metrics"
+    ),
+    "verify_forward_invariance": (
+        "Verify Nagumo theorem forward invariance condition dot(h) + alpha * h >= 0"
+    ),
+    "audit_codebase": (
+        "Audit source tree for Section 10 security, secrets, and sovereign provenance"
+    ),
+}
+
+
+def _result(req_id: Any, result: Any) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+
+def _error(req_id: Any, code: int, message: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+
+def _input_schema(fn: Any) -> dict[str, Any]:
+    """Build a tool's JSON Schema from its signature and type hints."""
+    hints = get_type_hints(fn)
+    properties: dict[str, Any] = {}
+    required: list[str] = []
+    for name, param in inspect.signature(fn).parameters.items():
+        schema = TypeAdapter(hints[name]).json_schema()
+        if param.default is inspect.Parameter.empty:
+            required.append(name)
+        else:
+            schema["default"] = param.default
+        properties[name] = schema
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": False,
+    }
 
 
 class SwarmCBFMCPServer:
@@ -213,58 +268,75 @@ class SwarmCBFMCPServer:
             "dynamics": dynamics,
         }
 
-    def audit_codebase(self, target_path: str) -> dict[str, Any]:
+    def audit_codebase(self, target_path: str = ".") -> dict[str, Any]:
         """Audit source tree for secrets, copyleft licenses, and sovereign author attribution."""
         return self.auditor.audit_file_or_directory(target_path)
+
+    def tools_list(self) -> dict[str, Any]:
+        """Describe every tool with the JSON schema of its arguments, as MCP clients expect."""
+        return {
+            "tools": [
+                {
+                    "name": name,
+                    "description": description,
+                    "inputSchema": _input_schema(getattr(self, name)),
+                }
+                for name, description in TOOLS.items()
+            ]
+        }
+
+    def call_tool(self, req_id: Any, params: dict[str, Any]) -> dict[str, Any]:
+        """Run an MCP tools/call request."""
+        name = params.get("name")
+        arguments = params.get("arguments") or {}
+        if name not in TOOLS:
+            return _error(req_id, -32602, f"Unknown tool: {name}")
+        if not isinstance(arguments, dict):
+            return _error(req_id, -32602, "Tool arguments must be an object")
+        tool = getattr(self, name)
+        try:
+            inspect.signature(tool).bind(**arguments)
+        except TypeError as e:
+            return _error(req_id, -32602, f"Invalid arguments for {name}: {e}")
+
+        # A tool that runs and fails is reported in the result with isError, so
+        # the calling model can see the message; protocol errors are kept for
+        # requests that never reached the tool.
+        try:
+            res = tool(**arguments)
+        except Exception as e:  # noqa: BLE001
+            return _result(req_id, {"content": [{"type": "text", "text": str(e)}], "isError": True})
+        text = json.dumps(res, default=str)
+        return _result(req_id, {"content": [{"type": "text", "text": text}], "isError": False})
 
     def handle_request(self, req: dict[str, Any]) -> dict[str, Any]:
         req_id = req.get("id")
         method = req.get("method")
-        params = req.get("params", {})
+        params = req.get("params") or {}
+        if not isinstance(params, dict):
+            return _error(req_id, -32602, "params must be an object")
 
-        if method == "filter_control_command":
-            res = self.filter_control_command(**params)
-        elif method == "evaluate_barrier_functions":
-            res = self.evaluate_barrier_functions(**params)
-        elif method == "simulate_antipodal_swap":
-            res = self.simulate_antipodal_swap(**params)
-        elif method == "verify_forward_invariance":
-            res = self.verify_forward_invariance(**params)
-        elif method == "audit_codebase":
-            res = self.audit_codebase(target_path=params.get("target_path", "."))
-        elif method == "tools/list":
-            res = {
-                "tools": [
-                    {
-                        "name": "filter_control_command",
-                        "description": "Filter single or multi-agent control through decentralized CLF-CBF-QP",
-                    },
-                    {
-                        "name": "evaluate_barrier_functions",
-                        "description": "Compute pairwise rCBF and obstacle barrier metrics and clearances",
-                    },
-                    {
-                        "name": "simulate_antipodal_swap",
-                        "description": "Run 16-agent antipodal circular swap benchmark with formal metrics",
-                    },
-                    {
-                        "name": "verify_forward_invariance",
-                        "description": "Verify Nagumo theorem forward invariance condition dot(h) + alpha * h >= 0",
-                    },
-                    {
-                        "name": "audit_codebase",
-                        "description": "Audit source tree for Section 10 security, secrets, and sovereign provenance",
-                    },
-                ]
-            }
-        else:
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "error": {"code": -32601, "message": f"Method {method} not found"},
-            }
-
-        return {"jsonrpc": "2.0", "id": req_id, "result": res}
+        if method == "initialize":
+            requested = params.get("protocolVersion")
+            version = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else PROTOCOL_VERSION
+            return _result(
+                req_id,
+                {
+                    "protocolVersion": version,
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "autonomous-swarm-cbf", "version": __version__},
+                },
+            )
+        if method == "ping":
+            return _result(req_id, {})
+        if method == "tools/list":
+            return _result(req_id, self.tools_list())
+        if method == "tools/call":
+            return self.call_tool(req_id, params)
+        # The tools can also be called directly by name with their arguments as params.
+        if method in TOOLS:
+            return _result(req_id, getattr(self, method)(**params))
+        return _error(req_id, -32601, f"Method {method} not found")
 
 
 def run_stdio_server():
@@ -286,16 +358,18 @@ def run_stdio_server():
                 "error": {"code": -32700, "message": f"Parse error: {e}"},
             }
         else:
-            try:
-                if isinstance(req, dict):
-                    req_id = req.get("id")
-                resp = server.handle_request(req)
-            except Exception as e:  # noqa: BLE001
-                resp = {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "error": {"code": -32603, "message": str(e)},
-                }
+            if not isinstance(req, dict):
+                resp = _error(None, -32600, "Invalid Request: expected a JSON object")
+            else:
+                req_id = req.get("id")
+                try:
+                    resp = server.handle_request(req)
+                except Exception as e:  # noqa: BLE001
+                    resp = _error(req_id, -32603, str(e))
+                # A request without an id is a notification (such as MCP's
+                # notifications/initialized), and JSON-RPC forbids replying to it.
+                if "id" not in req:
+                    continue
         sys.stdout.write(json.dumps(resp) + "\n")
         sys.stdout.flush()
 
