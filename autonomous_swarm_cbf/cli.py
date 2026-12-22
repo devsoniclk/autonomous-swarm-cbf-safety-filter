@@ -16,6 +16,7 @@ from rich.table import Table
 
 from autonomous_swarm_cbf.audit import SovereigntyAndSecretAuditor
 from autonomous_swarm_cbf.server import SwarmCBFMCPServer, run_stdio_server
+from autonomous_swarm_cbf.types import DynamicsType
 
 console = Console()
 
@@ -46,6 +47,13 @@ def main():
     )
     bench_parser.add_argument(
         "--t-max", "-t", type=float, default=10.0, help="Simulation time in seconds"
+    )
+    bench_parser.add_argument(
+        "--dynamics",
+        "-d",
+        choices=[d.value for d in DynamicsType],
+        default=DynamicsType.SINGLE_INTEGRATOR.value,
+        help="Agent dynamics: velocity control (default) or acceleration control",
     )
     bench_parser.add_argument("--json", action="store_true", help="Output results in JSON format")
 
@@ -111,6 +119,7 @@ def main():
         radius = getattr(args, "radius", 4.0)
         n_obs = getattr(args, "obstacles", 4)
         t_max = getattr(args, "t_max", 10.0)
+        dynamics = getattr(args, "dynamics", DynamicsType.SINGLE_INTEGRATOR.value)
 
         server = SwarmCBFMCPServer()
         results = server.simulate_antipodal_swap(
@@ -118,6 +127,7 @@ def main():
             radius=radius,
             n_obstacles=n_obs,
             t_max=t_max,
+            dynamics=dynamics,
             compare_all=True,
         )
 
@@ -125,7 +135,10 @@ def main():
             print(json.dumps(results, indent=2))
         else:
             table = Table(
-                title=f"Autonomous Swarm Benchmark ({n_agents} Agents, {n_obs} Obstacles, Radius={radius}m)"
+                title=(
+                    f"Autonomous Swarm Benchmark ({n_agents} Agents, {n_obs} Obstacles, "
+                    f"Radius={radius}m, {dynamics})"
+                )
             )
             table.add_column("Benchmark Metric", style="bold cyan")
             table.add_column("Nominal (Unfiltered)", style="red")

@@ -373,3 +373,49 @@ def test_notifications_get_no_reply(monkeypatch):
     )
 
     assert [r["id"] for r in responses] == [5]
+
+
+def test_cli_benchmark_passes_dynamics_through(monkeypatch, capsys):
+    from autonomous_swarm_cbf import cli
+
+    seen = {}
+
+    def fake_simulate(self, **kwargs):
+        seen.update(kwargs)
+        return {}
+
+    monkeypatch.setattr(cli.SwarmCBFMCPServer, "simulate_antipodal_swap", fake_simulate)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["swarm-cbf", "run-benchmark", "--dynamics", "double_integrator", "--json"],
+    )
+    cli.main()
+
+    assert seen["dynamics"] == "double_integrator"
+
+
+def test_cli_benchmark_defaults_to_single_integrator(monkeypatch):
+    from autonomous_swarm_cbf import cli
+
+    seen = {}
+
+    def fake_simulate(self, **kwargs):
+        seen.update(kwargs)
+        return {}
+
+    monkeypatch.setattr(cli.SwarmCBFMCPServer, "simulate_antipodal_swap", fake_simulate)
+    monkeypatch.setattr("sys.argv", ["swarm-cbf", "run-benchmark", "--json"])
+    cli.main()
+
+    assert seen["dynamics"] == "single_integrator"
+
+
+def test_cli_benchmark_rejects_unknown_dynamics(monkeypatch, capsys):
+    from autonomous_swarm_cbf import cli
+
+    monkeypatch.setattr("sys.argv", ["swarm-cbf", "run-benchmark", "--dynamics", "unicycle"])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+
+    assert exc.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err
